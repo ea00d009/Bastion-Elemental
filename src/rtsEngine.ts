@@ -1,0 +1,3173 @@
+import {
+  BASTION_HEAL_RADIUS,
+  BASTION_HEAL_RATE,
+  BUILDING_CONSTRUCTION_RATE,
+  BUILDING_SPECS,
+  BuildingKind,
+  ElementType,
+  ERA_SPECS,
+  Faction,
+  FOG_CELL_SIZE,
+  getConfig,
+  RESOURCE_LABELS,
+  ResourceCost,
+  ResourceType,
+  THEME,
+  UNIT_SPECS,
+  UnitKind,
+  UPGRADE_SPECS,
+  UpgradeId,
+  WORKER_CARRY_CAPACITY,
+  WORKER_GATHER_DURATION,
+} from './constants';
+import {
+  RTSBuilding,
+  RTSUnit,
+  RTSWorld,
+  HudSnapshot,
+  ResourceNode,
+  SelectionSummary,
+} from './rtsTypes';
+import {SpriteActionConfig, SpriteRenderer} from './SpriteRenderer';
+import {clamp, drawAsset, gameAudio} from './utils/helper';
+
+// ============================================================================
+// ASSETS MANIFEST & SPRITE RENDERERS
+// ============================================================================
+
+export const ASSETS_MANIFEST: Record<string, string> = {
+  // Static buildings & resources & siege unit
+  bastion_principal: 'assets/images/bastion_principal.png',
+  refugio_house: 'assets/images/refugio_house.png',
+  dojo_elemental: 'assets/images/dojo_elemental.png',
+  laboratorio_academico: 'assets/images/laboratorio_academico.png',
+  torre_energetica: 'assets/images/torre_energetica.png',
+  berry_bush: 'assets/images/berry_bush.png',
+  exotic_tree: 'assets/images/exotic_tree.png',
+  stone_quarry: 'assets/images/stone_quarry.png',
+  stardust_vein: 'assets/images/stardust_vein.png',
+  terralith_siege: 'assets/images/terralith_siege.png',
+  // Animated spritesheets (8192x512 -> 16 frames of 512x512)
+  bruto_worker_idle: 'assets/images/bruto_worker_idle.png',
+  bruto_worker_walk: 'assets/images/bruto_worker_walk.png',
+  bruto_worker_attack: 'assets/images/bruto_worker_attack.png',
+  draconis_unit_idle: 'assets/images/draconis_unit_idle.png',
+  draconis_unit_run: 'assets/images/draconis_unit_run.png',
+  draconis_unit_sword_attack: 'assets/images/draconis_unit_sword_attack.png',
+  draconis_rex_idle: 'assets/images/draconis_rex_idle.png',
+  draconis_rex_run: 'assets/images/draconis_rex_run.png',
+  draconis_rex_sword_attack: 'assets/images/draconis_rex_sword_attack.png',
+  aquarius_unit_idle: 'assets/images/aquarius_unit_idle.png',
+  aquarius_unit_walk: 'assets/images/aquarius_unit_walk.png',
+  aquarius_unit_shoot: 'assets/images/aquarius_unit_shoot.png',
+  aquarius_rex_idle: 'assets/images/aquarius_rex_idle.png',
+  aquarius_rex_walk: 'assets/images/aquarius_rex_walk.png',
+  aquarius_rex_shoot: 'assets/images/aquarius_rex_shoot.png',
+  botanicus_unit_idle: 'assets/images/botanicus_unit_idle.png',
+  botanicus_unit_walk: 'assets/images/botanicus_unit_walk.png',
+  botanicus_unit_attack: 'assets/images/botanicus_unit_attack.png',
+  botanicus_rex_idle: 'assets/images/botanicus_rex_idle.png',
+  botanicus_rex_walk: 'assets/images/botanicus_rex_walk.png',
+  botanicus_rex_attack: 'assets/images/botanicus_rex_attack.png',
+  sparklet_scout_quad_idle: 'assets/images/sparklet_scout_quad_idle.png',
+  sparklet_scout_quad_running: 'assets/images/sparklet_scout_quad_running.png',
+};
+
+export function createSpriteRenderers(): Record<string, SpriteRenderer> {
+  const f = getConfig('assetUnitFrameSize');
+  const make = (
+    idleUrl: string,
+    moveUrl: string,
+    atkUrl: string,
+    moveFps = 10,
+    atkFps = 16,
+  ): SpriteRenderer => {
+    const cfg: Record<string, SpriteActionConfig> = {
+      idle: {
+        imageUrl: idleUrl,
+        totalFrames: 16,
+        frameWidth: f,
+        frameHeight: f,
+        fps: 8,
+        loop: true,
+      },
+      move: {
+        imageUrl: moveUrl,
+        totalFrames: 16,
+        frameWidth: f,
+        frameHeight: f,
+        fps: moveFps,
+        loop: true,
+      },
+      attack: {
+        imageUrl: atkUrl,
+        totalFrames: 16,
+        frameWidth: f,
+        frameHeight: f,
+        fps: atkFps,
+        loop: true,
+      },
+    };
+    return new SpriteRenderer(cfg);
+  };
+
+  return {
+    bruto: make(
+      'bruto_worker_idle',
+      'bruto_worker_walk',
+      'bruto_worker_attack',
+      9,
+      16,
+    ),
+    draconis: make(
+      'draconis_unit_idle',
+      'draconis_unit_run',
+      'draconis_unit_sword_attack',
+      15,
+      16,
+    ),
+    draconis_rex: make(
+      'draconis_rex_idle',
+      'draconis_rex_run',
+      'draconis_rex_sword_attack',
+      15,
+      16,
+    ),
+    aquarius: make(
+      'aquarius_unit_idle',
+      'aquarius_unit_walk',
+      'aquarius_unit_shoot',
+      10,
+      16,
+    ),
+    aquarius_rex: make(
+      'aquarius_rex_idle',
+      'aquarius_rex_walk',
+      'aquarius_rex_shoot',
+      10,
+      16,
+    ),
+    botanicus: make(
+      'botanicus_unit_idle',
+      'botanicus_unit_walk',
+      'botanicus_unit_attack',
+      9,
+      15,
+    ),
+    botanicus_rex: make(
+      'botanicus_rex_idle',
+      'botanicus_rex_walk',
+      'botanicus_rex_attack',
+      9,
+      15,
+    ),
+    sparklet: make(
+      'sparklet_scout_quad_idle',
+      'sparklet_scout_quad_running',
+      'sparklet_scout_quad_running',
+      16,
+      18,
+    ),
+  };
+}
+
+// ============================================================================
+// UTILITY HELPERS
+// ============================================================================
+
+export function canAfford(res: ResourceCost, cost: ResourceCost): boolean {
+  return (
+    res.bayas >= cost.bayas &&
+    res.madera >= cost.madera &&
+    res.piedra >= cost.piedra &&
+    res.polvo >= cost.polvo
+  );
+}
+
+export function spendResources(res: ResourceCost, cost: ResourceCost): void {
+  res.bayas -= cost.bayas;
+  res.madera -= cost.madera;
+  res.piedra -= cost.piedra;
+  res.polvo -= cost.polvo;
+}
+
+export function getFactionPop(
+  world: RTSWorld,
+  faction: Faction,
+): {pop: number; maxPop: number} {
+  let pop = 0;
+  for (const u of world.units) {
+    if (u.faction === faction) pop++;
+  }
+  for (const b of world.buildings) {
+    if (b.faction === faction && !b.underConstruction) {
+      pop += b.queue.length;
+    }
+  }
+  let maxPop = getConfig('basePopulationCap');
+  for (const b of world.buildings) {
+    if (b.faction === faction && !b.underConstruction && b.kind === 'refugio') {
+      maxPop += getConfig('refugioPopBonus');
+    }
+  }
+  return {pop, maxPop: Math.min(getConfig('maxPopulationCap'), maxPop)};
+}
+
+export function getElementalMultiplier(
+  attacker: ElementType,
+  defender: ElementType,
+  isTargetBuilding: boolean,
+): {mult: number; label: string | null} {
+  if (isTargetBuilding && attacker === 'siege') {
+    return {
+      mult: getConfig('siegeBuildingMultiplier'),
+      label: 'ASEDIO +150%!',
+    };
+  }
+  const bonus = getConfig('elementalBonusMultiplier');
+  if (
+    (attacker === 'fire' && defender === 'plant') ||
+    (attacker === 'water' && defender === 'fire') ||
+    (attacker === 'plant' && defender === 'water')
+  ) {
+    return {mult: bonus, label: '+50%!'};
+  }
+  return {mult: 1.0, label: null};
+}
+
+function nextId(world: RTSWorld, prefix: string): string {
+  world.nextEntityId += 1;
+  return `${prefix}_${world.nextEntityId}`;
+}
+
+function getEvoStageForUnit(world: RTSWorld, faction: Faction, kind: UnitKind): 0 | 1 | 2 {
+  if (kind !== 'draconis' && kind !== 'aquarius' && kind !== 'botanicus') {
+    return 0;
+  }
+  const up = world.factions[faction].upgrades;
+  if (up.evo_rex) return 2;
+  if (up.evo_major) return 1;
+  return 0;
+}
+
+export function computeUnitStats(
+  world: RTSWorld,
+  faction: Faction,
+  kind: UnitKind,
+  evoStage: 0 | 1 | 2,
+  assistOn: boolean,
+): {maxHp: number; attack: number; defense: number; speed: number} {
+  const spec = UNIT_SPECS[kind];
+  const up = world.factions[faction].upgrades;
+  const hpEvo = evoStage === 2 ? 1.75 : evoStage === 1 ? 1.35 : 1.0;
+  const atkEvo = evoStage === 2 ? 1.65 : evoStage === 1 ? 1.3 : 1.0;
+  const atkBonus = up.attack_up ? 1.2 : 1.0;
+  const defBonus = up.defense_up ? 1.2 : 1.0;
+  const assistScale = assistOn && faction === 'red' ? 0.85 : 1.0;
+
+  return {
+    maxHp: Math.round(spec.hp * hpEvo * assistScale),
+    attack: Math.round(spec.attack * atkEvo * atkBonus * assistScale),
+    defense: Math.round((spec.defense + evoStage * 2) * defBonus),
+    speed: spec.speed * getConfig('unitSpeedMultiplier'),
+  };
+}
+
+export function spawnUnit(
+  world: RTSWorld,
+  faction: Faction,
+  kind: UnitKind,
+  x: number,
+  y: number,
+  assistOn = false,
+): RTSUnit {
+  const spec = UNIT_SPECS[kind];
+  const evoStage = getEvoStageForUnit(world, faction, kind);
+  const stats = computeUnitStats(world, faction, kind, evoStage, assistOn);
+  const u: RTSUnit = {
+    id: nextId(world, 'u'),
+    faction,
+    kind,
+    element: spec.element,
+    x: clamp(x, 40, world.width - 40),
+    y: clamp(y, 40, world.height - 40),
+    vx: 0,
+    vy: 0,
+    facingRight: faction === 'blue',
+    hp: stats.maxHp,
+    maxHp: stats.maxHp,
+    attack: stats.attack,
+    defense: stats.defense,
+    range: spec.range,
+    speed: stats.speed,
+    radius: spec.radius,
+    vision: spec.vision,
+    evoStage,
+    order: 'idle',
+    targetX: x,
+    targetY: y,
+    targetEntityId: null,
+    targetResourceId: null,
+    carryType: null,
+    carryAmount: 0,
+    gatherTimer: 0,
+    attackTimer: 0,
+    attackAnimTimer: 0,
+    hitFlashTimer: 0,
+    healEffectTimer: 0,
+    animState: {currentAction: 'idle', currentFrame: 0, timer: 0},
+    bobPhase: Math.random() * Math.PI * 2,
+  };
+  world.units.push(u);
+  world.factions[faction].unitsCreated += 1;
+  return u;
+}
+
+export function spawnBuilding(
+  world: RTSWorld,
+  faction: Faction,
+  kind: BuildingKind,
+  x: number,
+  y: number,
+  underConstruction: boolean,
+): RTSBuilding {
+  const spec = BUILDING_SPECS[kind];
+  const maxHp = kind === 'bastion' ? getConfig('bastionMaxHp') : spec.maxHp;
+  const rallyOffsetX = faction === 'blue' ? 95 : -95;
+  const rallyOffsetY = faction === 'blue' ? -60 : 60;
+  const b: RTSBuilding = {
+    id: nextId(world, 'b'),
+    faction,
+    kind,
+    x,
+    y,
+    hp: underConstruction ? Math.max(30, Math.round(maxHp * 0.12)) : maxHp,
+    maxHp,
+    radius: spec.radius,
+    vision: spec.vision,
+    underConstruction,
+    buildProgress: underConstruction ? 0.08 : 1,
+    queue: [],
+    rallyX: clamp(x + rallyOffsetX, 80, world.width - 80),
+    rallyY: clamp(y + rallyOffsetY, 80, world.height - 80),
+    attackTimer: 0,
+    hitFlashTimer: 0,
+  };
+  world.buildings.push(b);
+  if (!underConstruction) {
+    world.factions[faction].buildingsBuilt += 1;
+  }
+  return b;
+}
+
+// ============================================================================
+// WORLD CREATION & PROCEDURAL PIXEL-ART TERRAIN CACHE
+// ============================================================================
+
+export function createInitialWorld(
+  viewportW: number,
+  viewportH: number,
+): RTSWorld {
+  const width = getConfig('worldWidth');
+  const height = getConfig('worldHeight');
+  const startRes = getConfig('startingResources');
+  const fogCols = Math.ceil(width / FOG_CELL_SIZE);
+  const fogRows = Math.ceil(height / FOG_CELL_SIZE);
+
+  const emptyUpgrades = (): Record<UpgradeId, boolean> => ({
+    attack_up: false,
+    defense_up: false,
+    gather_up: false,
+    evo_major: false,
+    evo_rex: false,
+  });
+
+  const world: RTSWorld = {
+    width,
+    height,
+    time: 0,
+    units: [],
+    buildings: [],
+    resources: [],
+    projectiles: [],
+    particles: [],
+    floatingTexts: [],
+    markers: [],
+    alertPings: [],
+    factions: {
+      blue: {
+        resources: {
+          bayas: startRes,
+          madera: startRes,
+          piedra: Math.round(startRes * 0.55),
+          polvo: Math.round(startRes * 0.55),
+        },
+        era: 1,
+        upgrades: emptyUpgrades(),
+        unitsCreated: 0,
+        enemiesDefeated: 0,
+        buildingsBuilt: 0,
+        buildingsDestroyed: 0,
+      },
+      red: {
+        resources: {
+          bayas: startRes,
+          madera: startRes,
+          piedra: Math.round(startRes * 0.55),
+          polvo: Math.round(startRes * 0.55),
+        },
+        era: 1,
+        upgrades: emptyUpgrades(),
+        unitsCreated: 0,
+        enemiesDefeated: 0,
+        buildingsBuilt: 0,
+        buildingsDestroyed: 0,
+      },
+    },
+    ai: {
+      thinkTimer: 1.5,
+      waveTimer: 32,
+      waveCount: 0,
+      eraTimer: 95,
+      defendTargetId: null,
+    },
+    selectedUnitIds: [],
+    selectedBuildingId: null,
+    placementKind: null,
+    camX: 0,
+    camY: Math.max(0, height - viewportH),
+    screenShake: 0,
+    fogCols,
+    fogRows,
+    fogGrid: new Uint8Array(fogCols * fogRows),
+    fogDirtyTimer: 0,
+    alertCooldown: 0,
+    score: 0,
+    outcome: 'none',
+    nextEntityId: 1,
+    statusBanner: {
+      text: 'ERA I: PUEBLO INICIAL — ¡Recolecta recursos y construye un Dojo!',
+      color: THEME.gold,
+      timer: 5.5,
+    },
+  };
+
+  // --- BLUE BASE (Southwest) ---
+  const blueBx = 370;
+  const blueBy = height - 370;
+  const blueBastion = spawnBuilding(world, 'blue', 'bastion', blueBx, blueBy, false);
+  world.selectedBuildingId = blueBastion.id;
+
+  const b1 = spawnUnit(world, 'blue', 'bruto', blueBx + 95, blueBy + 30);
+  const b2 = spawnUnit(world, 'blue', 'bruto', blueBx + 60, blueBy + 85);
+  const b3 = spawnUnit(world, 'blue', 'bruto', blueBx - 85, blueBy + 55);
+  // Start with 1 friendly Sparklet scout so players can immediately explore!
+  spawnUnit(world, 'blue', 'sparklet', blueBx + 125, blueBy - 85);
+
+  // --- RED BASE (Northeast) ---
+  const redBx = width - 370;
+  const redBy = 370;
+  spawnBuilding(world, 'red', 'bastion', redBx, redBy, false);
+  const r1 = spawnUnit(world, 'red', 'bruto', redBx - 95, redBy - 25);
+  const r2 = spawnUnit(world, 'red', 'bruto', redBx - 55, redBy - 85);
+  const r3 = spawnUnit(world, 'red', 'bruto', redBx + 85, redBy - 45);
+  spawnUnit(world, 'red', 'draconis', redBx - 130, redBy + 70);
+
+  // --- RESOURCE CLUSTERS ---
+  const addNode = (type: ResourceType, x: number, y: number, amount: number) => {
+    const rMap: Record<ResourceType, number> = {
+      bayas: 24,
+      madera: 28,
+      piedra: 30,
+      polvo: 26,
+    };
+    world.resources.push({
+      id: nextId(world, 'res'),
+      type,
+      x: clamp(x, 70, width - 70),
+      y: clamp(y, 70, height - 70),
+      amount,
+      maxAmount: amount,
+      radius: rMap[type],
+      shakeTimer: 0,
+    });
+  };
+
+  // Blue starting resources (easy to spot right away)
+  addNode('bayas', blueBx + 175, blueBy + 90, 420);
+  addNode('bayas', blueBx + 230, blueBy + 130, 420);
+  addNode('bayas', blueBx + 145, blueBy + 150, 420);
+
+  addNode('madera', blueBx - 195, blueBy - 60, 480);
+  addNode('madera', blueBx - 240, blueBy + 15, 480);
+  addNode('madera', blueBx - 210, blueBy + 95, 480);
+  addNode('madera', blueBx - 155, blueBy - 135, 480);
+
+  addNode('piedra', blueBx - 135, blueBy + 215, 520);
+  addNode('piedra', blueBx - 45, blueBy + 245, 520);
+
+  addNode('polvo', blueBx + 25, blueBy - 210, 560);
+  addNode('polvo', blueBx + 105, blueBy - 225, 560);
+
+  // Red starting resources (symmetric)
+  addNode('bayas', redBx - 175, redBy - 90, 420);
+  addNode('bayas', redBx - 230, redBy - 130, 420);
+  addNode('bayas', redBx - 145, redBy - 150, 420);
+
+  addNode('madera', redBx + 195, redBy + 60, 480);
+  addNode('madera', redBx + 240, redBy - 15, 480);
+  addNode('madera', redBx + 210, redBy - 95, 480);
+  addNode('madera', redBx + 155, redBy + 135, 480);
+
+  addNode('piedra', redBx + 135, redBy - 215, 520);
+  addNode('piedra', redBx + 45, redBy - 245, 520);
+
+  addNode('polvo', redBx - 25, redBy + 210, 560);
+  addNode('polvo', redBx - 105, redBy + 225, 560);
+
+  // Central rich contested Stardust & Stone plaza
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  addNode('polvo', cx - 65, cy - 55, 700);
+  addNode('polvo', cx + 65, cy + 55, 700);
+  addNode('piedra', cx - 145, cy + 80, 620);
+  addNode('piedra', cx + 145, cy - 80, 620);
+  addNode('bayas', cx - 175, cy - 135, 480);
+  addNode('bayas', cx + 175, cy + 135, 480);
+
+  // Forest groves & outer expansion deposits (NW and SE)
+  const nwX = 520;
+  const nwY = 480;
+  addNode('polvo', nwX, nwY, 640);
+  addNode('piedra', nwX + 85, nwY - 55, 580);
+  addNode('bayas', nwX - 75, nwY + 65, 450);
+  addNode('madera', nwX - 150, nwY - 80, 500);
+  addNode('madera', nwX - 80, nwY - 140, 500);
+  addNode('madera', nwX + 160, nwY + 60, 500);
+
+  const seX = width - 520;
+  const seY = height - 480;
+  addNode('polvo', seX, seY, 640);
+  addNode('piedra', seX - 85, seY + 55, 580);
+  addNode('bayas', seX + 75, seY - 65, 450);
+  addNode('madera', seX + 150, seY + 80, 500);
+  addNode('madera', seX + 80, seY + 140, 500);
+  addNode('madera', seX - 160, seY - 60, 500);
+
+  // Natural mid-map exotic forest pockets for tactical chokepoints
+  const forestPockets: Array<[number, number]> = [
+    [930, 1180],
+    [990, 1245],
+    [875, 1255],
+    [1670, 820],
+    [1610, 755],
+    [1725, 745],
+    [1080, 560],
+    [1145, 515],
+    [1520, 1440],
+    [1455, 1485],
+  ];
+  for (const [fx, fy] of forestPockets) {
+    addNode('madera', fx, fy, 460);
+  }
+
+  // Assign initial workers automatically so economy starts humming immediately!
+  assignWorkerToNearest(world, b1, 'bayas');
+  assignWorkerToNearest(world, b2, 'madera');
+  assignWorkerToNearest(world, b3, 'polvo');
+
+  assignWorkerToNearest(world, r1, 'bayas');
+  assignWorkerToNearest(world, r2, 'madera');
+  assignWorkerToNearest(world, r3, 'polvo');
+
+  // Center camera cleanly on Blue Bastion
+  world.camX = clamp(blueBx - viewportW * 0.42, 0, Math.max(0, width - viewportW));
+  world.camY = clamp(blueBy - viewportH * 0.56, 0, Math.max(0, height - viewportH));
+
+  updateFogOfWar(world);
+  return world;
+}
+
+export function createTerrainCanvas(
+  worldWidth: number,
+  worldHeight: number,
+): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = worldWidth;
+  c.height = worldHeight;
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+
+  // Base meadow
+  ctx.fillStyle = THEME.grassBase;
+  ctx.fillRect(0, 0, worldWidth, worldHeight);
+
+  // Deterministic pseudo-random for crisp pixel-art grass patches
+  let seed = 421337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Large mottled meadow regions
+  for (let i = 0; i < 240; i++) {
+    const px = Math.floor(rand() * worldWidth);
+    const py = Math.floor(rand() * worldHeight);
+    const rx = 45 + Math.floor(rand() * 115);
+    const ry = 35 + Math.floor(rand() * 85);
+    ctx.fillStyle =
+      i % 3 === 0
+        ? THEME.grassMid
+        : i % 3 === 1
+          ? THEME.grassShade
+          : THEME.grassLight;
+    ctx.globalAlpha = 0.28;
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Pixelated dirt road connecting Blue Bastion (SW) -> Center -> Red Bastion (NE)
+  const drawRoadSegment = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    roadWidth: number,
+  ) => {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const steps = Math.max(10, Math.floor(dist / 18));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const wobble = Math.sin(t * Math.PI * 3) * 28;
+      const rx = x1 + (x2 - x1) * t + wobble * 0.5;
+      const ry = y1 + (y2 - y1) * t - wobble * 0.5;
+      ctx.fillStyle = THEME.dirtEdge;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, roadWidth * 0.62, roadWidth * 0.46, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const wobble = Math.sin(t * Math.PI * 3) * 28;
+      const rx = x1 + (x2 - x1) * t + wobble * 0.5;
+      const ry = y1 + (y2 - y1) * t - wobble * 0.5;
+      ctx.fillStyle = THEME.dirtRoad;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, roadWidth * 0.48, roadWidth * 0.35, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
+  drawRoadSegment(370, worldHeight - 370, worldWidth * 0.5, worldHeight * 0.5, 92);
+  drawRoadSegment(worldWidth * 0.5, worldHeight * 0.5, worldWidth - 370, 370, 92);
+
+  // Central stone ruins plaza
+  ctx.fillStyle = 'rgba(130, 122, 102, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(worldWidth * 0.5, worldHeight * 0.5, 190, 145, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 168, 79, 0.35)';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Base cobblestone plazas around both Bastions
+  const drawBasePlaza = (bx: number, by: number, tint: string) => {
+    ctx.fillStyle = 'rgba(155, 142, 118, 0.48)';
+    ctx.beginPath();
+    ctx.ellipse(bx, by + 16, 155, 118, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 8]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  drawBasePlaza(370, worldHeight - 370, 'rgba(56, 189, 248, 0.45)');
+  drawBasePlaza(worldWidth - 370, 370, 'rgba(248, 113, 113, 0.45)');
+
+  // Crisp pixel grass tufts & tiny wildflowers
+  for (let i = 0; i < 1600; i++) {
+    const tx = Math.floor(rand() * worldWidth);
+    const ty = Math.floor(rand() * worldHeight);
+    ctx.fillStyle = rand() > 0.5 ? '#355c27' : '#73ab50';
+    ctx.fillRect(tx, ty, 4, 4);
+    ctx.fillRect(tx + 4, ty - 4, 3, 4);
+    if (i % 14 === 0) {
+      ctx.fillStyle = i % 28 === 0 ? '#fef08a' : '#fda4af';
+      ctx.fillRect(tx + 2, ty - 2, 4, 4);
+    }
+  }
+
+  // Decorative map border frame
+  ctx.strokeStyle = '#253b1c';
+  ctx.lineWidth = 24;
+  ctx.strokeRect(12, 12, worldWidth - 24, worldHeight - 24);
+
+  return c;
+}
+
+// ============================================================================
+// FOG OF WAR
+// ============================================================================
+
+export function updateFogOfWar(world: RTSWorld): void {
+  const {fogCols, fogRows, fogGrid} = world;
+  const enabled = getConfig('fogOfWarEnabled');
+  if (!enabled) {
+    fogGrid.fill(2);
+    return;
+  }
+
+  // Demote currently visible (2) -> explored (1)
+  for (let i = 0; i < fogGrid.length; i++) {
+    if (fogGrid[i] === 2) fogGrid[i] = 1;
+  }
+
+  const revealCircle = (wx: number, wy: number, radius: number) => {
+    const rCells = Math.ceil(radius / FOG_CELL_SIZE);
+    const cx = Math.floor(wx / FOG_CELL_SIZE);
+    const cy = Math.floor(wy / FOG_CELL_SIZE);
+    const rSq = radius * radius;
+    const minY = Math.max(0, cy - rCells);
+    const maxY = Math.min(fogRows - 1, cy + rCells);
+    const minX = Math.max(0, cx - rCells);
+    const maxX = Math.min(fogCols - 1, cx + rCells);
+
+    for (let gy = minY; gy <= maxY; gy++) {
+      const py = (gy + 0.5) * FOG_CELL_SIZE;
+      const dy = py - wy;
+      const dySq = dy * dy;
+      const rowOffset = gy * fogCols;
+      for (let gx = minX; gx <= maxX; gx++) {
+        const px = (gx + 0.5) * FOG_CELL_SIZE;
+        const dx = px - wx;
+        if (dx * dx + dySq <= rSq) {
+          fogGrid[rowOffset + gx] = 2;
+        }
+      }
+    }
+  };
+
+  for (const b of world.buildings) {
+    if (b.faction === 'blue') {
+      revealCircle(b.x, b.y, b.vision);
+    }
+  }
+  for (const u of world.units) {
+    if (u.faction === 'blue') {
+      revealCircle(u.x, u.y, u.vision);
+    }
+  }
+}
+
+export function getFogStateAt(world: RTSWorld, wx: number, wy: number): number {
+  if (!getConfig('fogOfWarEnabled')) return 2;
+  const gx = clamp(Math.floor(wx / FOG_CELL_SIZE), 0, world.fogCols - 1);
+  const gy = clamp(Math.floor(wy / FOG_CELL_SIZE), 0, world.fogRows - 1);
+  return world.fogGrid[gy * world.fogCols + gx] ?? 0;
+}
+
+// ============================================================================
+// PARTICLES, VFX & ALERTS
+// ============================================================================
+
+function emitParticles(
+  world: RTSWorld,
+  x: number,
+  y: number,
+  color: string,
+  count: number,
+  speed = 85,
+  size = 5,
+  life = 0.45,
+) {
+  for (let i = 0; i < count; i++) {
+    if (world.particles.length > 260) break;
+    const ang = Math.random() * Math.PI * 2;
+    const spd = speed * (0.35 + Math.random() * 0.8);
+    world.particles.push({
+      x,
+      y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd - 20,
+      size: size * (0.65 + Math.random() * 0.6),
+      color,
+      life,
+      maxLife: life,
+      gravity: 90,
+    });
+  }
+}
+
+function addFloatingText(
+  world: RTSWorld,
+  x: number,
+  y: number,
+  text: string,
+  color: string,
+  scale = 1,
+) {
+  if (world.floatingTexts.length > 60) world.floatingTexts.shift();
+  world.floatingTexts.push({
+    x,
+    y,
+    text,
+    color,
+    life: 1.05,
+    maxLife: 1.05,
+    scale,
+  });
+}
+
+function addGroundMarker(world: RTSWorld, x: number, y: number, color: string) {
+  world.markers.push({x, y, color, life: 0.55, maxLife: 0.55});
+}
+
+function triggerUnderAttackAlert(world: RTSWorld, x: number, y: number) {
+  if (world.alertCooldown > 0) return;
+  world.alertCooldown = 6.5;
+  world.alertPings.push({x, y, life: 3.5, maxLife: 3.5});
+  world.statusBanner = {
+    text: '¡ALERTA! ¡Tus fuerzas están siendo atacadas!',
+    color: THEME.redFaction,
+    timer: 3.2,
+  };
+  gameAudio.playErrorBuzz();
+}
+
+// ============================================================================
+// PLAYER COMMANDS & BUILDING PLACEMENT
+// ============================================================================
+
+export function assignWorkerToNearest(
+  world: RTSWorld,
+  worker: RTSUnit,
+  preferredType?: ResourceType,
+): void {
+  let best: ResourceNode | null = null;
+  let bestDist = Infinity;
+  for (const r of world.resources) {
+    if (r.amount <= 0) continue;
+    if (preferredType && r.type !== preferredType) continue;
+    const d = Math.hypot(r.x - worker.x, r.y - worker.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = r;
+    }
+  }
+  if (!best && preferredType) {
+    assignWorkerToNearest(world, worker);
+    return;
+  }
+  if (best) {
+    worker.order = 'gather';
+    worker.targetResourceId = best.id;
+    worker.targetEntityId = null;
+    worker.targetX = best.x;
+    worker.targetY = best.y;
+  }
+}
+
+export function isPlacementValid(
+  world: RTSWorld,
+  kind: BuildingKind,
+  x: number,
+  y: number,
+  faction: Faction,
+): boolean {
+  const spec = BUILDING_SPECS[kind];
+  const r = spec.radius;
+  if (x < r + 45 || x > world.width - r - 45) return false;
+  if (y < r + 45 || y > world.height - r - 45) return false;
+  if (faction === 'blue' && getFogStateAt(world, x, y) === 0) return false;
+
+  for (const b of world.buildings) {
+    if (Math.hypot(b.x - x, b.y - y) < r + b.radius + 26) return false;
+  }
+  for (const res of world.resources) {
+    if (res.amount <= 0) continue;
+    if (Math.hypot(res.x - x, res.y - y) < r + res.radius + 20) return false;
+  }
+  return true;
+}
+
+export function placeBuildingAt(
+  world: RTSWorld,
+  faction: Faction,
+  kind: BuildingKind,
+  x: number,
+  y: number,
+): boolean {
+  const fState = world.factions[faction];
+  const spec = BUILDING_SPECS[kind];
+  if (fState.era < spec.eraRequired) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: `Requiere Era ${ERA_SPECS[spec.eraRequired].roman} para construir ${spec.name}.`,
+        color: THEME.gold,
+        timer: 3,
+      };
+    }
+    return false;
+  }
+  if (!canAfford(fState.resources, spec.cost)) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: `Recursos insuficientes para ${spec.name}.`,
+        color: THEME.redFaction,
+        timer: 2.5,
+      };
+    }
+    return false;
+  }
+  if (!isPlacementValid(world, kind, x, y, faction)) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+    }
+    return false;
+  }
+
+  spendResources(fState.resources, spec.cost);
+  const b = spawnBuilding(world, faction, kind, x, y, true);
+
+  // Dispatch selected Bruto(s) or nearest allied Bruto to build it
+  let builders = world.units.filter(
+    (u) =>
+      u.faction === faction &&
+      u.kind === 'bruto' &&
+      (faction === 'blue' ? world.selectedUnitIds.includes(u.id) : false),
+  );
+  if (builders.length === 0) {
+    let closest: RTSUnit | null = null;
+    let bestD = Infinity;
+    for (const u of world.units) {
+      if (u.faction === faction && u.kind === 'bruto') {
+        const d = Math.hypot(u.x - x, u.y - y);
+        if (d < bestD) {
+          bestD = d;
+          closest = u;
+        }
+      }
+    }
+    if (closest) builders = [closest];
+  }
+  for (const w of builders) {
+    w.order = 'build';
+    w.targetEntityId = b.id;
+    w.targetResourceId = null;
+    w.targetX = b.x;
+    w.targetY = b.y;
+  }
+
+  if (faction === 'blue') {
+    world.placementKind = null;
+    addGroundMarker(world, x, y, THEME.selectionGreen);
+    gameAudio.playConfirmSelect();
+  }
+  return true;
+}
+
+export function queueUnitTraining(
+  world: RTSWorld,
+  faction: Faction,
+  buildingId: string,
+  kind: UnitKind,
+): boolean {
+  const b = world.buildings.find(
+    (item) => item.id === buildingId && item.faction === faction && !item.underConstruction,
+  );
+  if (!b) return false;
+  if (b.queue.length >= 5) {
+    if (faction === 'blue') gameAudio.playErrorBuzz();
+    return false;
+  }
+  const fState = world.factions[faction];
+  const spec = UNIT_SPECS[kind];
+  if (fState.era < spec.eraRequired) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: `${spec.name} se desbloquea en Era ${ERA_SPECS[spec.eraRequired].roman}.`,
+        color: THEME.gold,
+        timer: 3,
+      };
+    }
+    return false;
+  }
+  const {pop, maxPop} = getFactionPop(world, faction);
+  if (pop >= maxPop) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: '¡Población llena! Construye un Refugio (+5).',
+        color: THEME.gold,
+        timer: 3,
+      };
+    }
+    return false;
+  }
+  if (!canAfford(fState.resources, spec.cost)) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: `Recursos insuficientes para entrenar ${spec.name}.`,
+        color: THEME.redFaction,
+        timer: 2.5,
+      };
+    }
+    return false;
+  }
+
+  spendResources(fState.resources, spec.cost);
+  b.queue.push({kind, remaining: spec.trainTime, total: spec.trainTime});
+  if (faction === 'blue') {
+    gameAudio.playConfirmSelect();
+  }
+  return true;
+}
+
+export function advanceFactionEra(
+  world: RTSWorld,
+  faction: Faction,
+): boolean {
+  const fState = world.factions[faction];
+  if (fState.era >= 3) return false;
+  const nextEra = (fState.era + 1) as 2 | 3;
+  const spec = ERA_SPECS[nextEra];
+  if (!canAfford(fState.resources, spec.cost)) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: `Necesitas más recursos para ${spec.name}.`,
+        color: THEME.redFaction,
+        timer: 2.8,
+      };
+    }
+    return false;
+  }
+
+  spendResources(fState.resources, spec.cost);
+  fState.era = nextEra;
+
+  const bastion = world.buildings.find(
+    (b) => b.faction === faction && b.kind === 'bastion',
+  );
+  if (bastion) {
+    emitParticles(world, bastion.x, bastion.y - 30, THEME.gold, 28, 130, 6, 0.9);
+    addFloatingText(
+      world,
+      bastion.x,
+      bastion.y - 60,
+      `¡ERA ${spec.roman}!`,
+      THEME.goldLight,
+      1.35,
+    );
+  }
+
+  if (faction === 'blue') {
+    world.score += nextEra === 2 ? 300 : 600;
+    gameAudio.playLevelUpStinger();
+    world.statusBanner = {
+      text: `¡AVANCE A ERA ${spec.roman}: ${spec.name.toUpperCase()}! (${spec.unlockSummary})`,
+      color: THEME.goldLight,
+      timer: 5.5,
+    };
+  }
+  return true;
+}
+
+export function researchFactionUpgrade(
+  world: RTSWorld,
+  faction: Faction,
+  upgradeId: UpgradeId,
+  assistOn = false,
+): boolean {
+  const fState = world.factions[faction];
+  if (fState.upgrades[upgradeId]) return false;
+  const spec = UPGRADE_SPECS[upgradeId];
+  if (fState.era < spec.eraRequired) {
+    if (faction === 'blue') gameAudio.playErrorBuzz();
+    return false;
+  }
+  if (spec.requires && !fState.upgrades[spec.requires]) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: 'Investiga primero Evolución Major.',
+        color: THEME.gold,
+        timer: 3,
+      };
+    }
+    return false;
+  }
+  if (!canAfford(fState.resources, spec.cost)) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: `Recursos insuficientes para ${spec.name}.`,
+        color: THEME.redFaction,
+        timer: 2.5,
+      };
+    }
+    return false;
+  }
+
+  spendResources(fState.resources, spec.cost);
+  fState.upgrades[upgradeId] = true;
+
+  // Apply stat & evolution upgrades retroactively to all living units of this faction!
+  for (const u of world.units) {
+    if (u.faction !== faction) continue;
+    const prevMax = u.maxHp;
+    const newEvo = getEvoStageForUnit(world, faction, u.kind);
+    const stats = computeUnitStats(world, faction, u.kind, newEvo, assistOn);
+    const evoChanged = newEvo > u.evoStage;
+    u.evoStage = newEvo;
+    u.maxHp = stats.maxHp;
+    u.hp = Math.min(u.maxHp, u.hp + Math.max(0, stats.maxHp - prevMax));
+    u.attack = stats.attack;
+    u.defense = stats.defense;
+    if (evoChanged) {
+      emitParticles(world, u.x, u.y - 14, THEME.goldLight, 18, 100, 5, 0.75);
+      addFloatingText(
+        world,
+        u.x,
+        u.y - 32,
+        newEvo === 2 ? '¡EVOLUCIÓN REX!' : '¡EVOLUCIÓN MAJOR!',
+        THEME.goldLight,
+        1.15,
+      );
+    }
+  }
+
+  if (faction === 'blue') {
+    world.score += upgradeId.startsWith('evo') ? 350 : 200;
+    if (upgradeId.startsWith('evo')) {
+      gameAudio.playLevelUpStinger();
+    } else {
+      gameAudio.playPowerupChime();
+    }
+    world.statusBanner = {
+      text: `¡Investigación completada: ${spec.name}!`,
+      color: THEME.goldLight,
+      timer: 4.0,
+    };
+  }
+  return true;
+}
+
+export function issueContextualOrder(
+  world: RTSWorld,
+  wx: number,
+  wy: number,
+  hitPadding = 0,
+): boolean {
+  const selected = world.units.filter(
+    (u) => u.faction === 'blue' && world.selectedUnitIds.includes(u.id),
+  );
+  if (selected.length === 0) return false;
+
+  // 1. Check enemy unit
+  const enemyUnit = findUnitAt(world, wx, wy, 'red', hitPadding);
+  if (enemyUnit && getFogStateAt(world, enemyUnit.x, enemyUnit.y) === 2) {
+    for (const u of selected) {
+      u.order = 'attack';
+      u.targetEntityId = enemyUnit.id;
+      u.targetResourceId = null;
+      u.targetX = enemyUnit.x;
+      u.targetY = enemyUnit.y;
+    }
+    addGroundMarker(world, enemyUnit.x, enemyUnit.y, THEME.redFaction);
+    gameAudio.playConfirmSelect();
+    return true;
+  }
+
+  // 2. Check enemy building
+  const enemyBuilding = findBuildingAt(world, wx, wy, 'red', hitPadding);
+  if (enemyBuilding && getFogStateAt(world, enemyBuilding.x, enemyBuilding.y) >= 1) {
+    for (const u of selected) {
+      u.order = 'attack';
+      u.targetEntityId = enemyBuilding.id;
+      u.targetResourceId = null;
+      u.targetX = enemyBuilding.x;
+      u.targetY = enemyBuilding.y;
+    }
+    addGroundMarker(world, enemyBuilding.x, enemyBuilding.y, THEME.redFaction);
+    gameAudio.playConfirmSelect();
+    return true;
+  }
+
+  // 3. Check allied building under construction or damaged (for Bruto workers)
+  const allyBuilding = findBuildingAt(world, wx, wy, 'blue', hitPadding);
+  if (allyBuilding && (allyBuilding.underConstruction || allyBuilding.hp < allyBuilding.maxHp)) {
+    const workers = selected.filter((u) => u.kind === 'bruto');
+    if (workers.length > 0) {
+      for (const w of workers) {
+        w.order = 'build';
+        w.targetEntityId = allyBuilding.id;
+        w.targetResourceId = null;
+        w.targetX = allyBuilding.x;
+        w.targetY = allyBuilding.y;
+      }
+      addGroundMarker(world, allyBuilding.x, allyBuilding.y, THEME.selectionGreen);
+      gameAudio.playConfirmSelect();
+      return true;
+    }
+  }
+
+  // 4. Check resource node (for Bruto workers)
+  const resource = findResourceAt(world, wx, wy, hitPadding);
+  if (resource) {
+    const workers = selected.filter((u) => u.kind === 'bruto');
+    if (workers.length > 0) {
+      for (const w of workers) {
+        w.order = 'gather';
+        w.targetResourceId = resource.id;
+        w.targetEntityId = null;
+        w.targetX = resource.x;
+        w.targetY = resource.y;
+      }
+      addGroundMarker(world, resource.x, resource.y, THEME.gold);
+      gameAudio.playConfirmSelect();
+      return true;
+    }
+  }
+
+  // 5. Move in clean grid formation
+  const cols = Math.ceil(Math.sqrt(selected.length));
+  const spacing = 42;
+  selected.forEach((u, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const ox = (col - (cols - 1) / 2) * spacing;
+    const oy = (row - (Math.ceil(selected.length / cols) - 1) / 2) * spacing;
+    u.order = 'move';
+    u.targetEntityId = null;
+    u.targetResourceId = null;
+    u.targetX = clamp(wx + ox, 40, world.width - 40);
+    u.targetY = clamp(wy + oy, 40, world.height - 40);
+  });
+  addGroundMarker(world, wx, wy, THEME.selectionGreen);
+  gameAudio.playConfirmSelect();
+  return true;
+}
+
+export function findUnitAt(
+  world: RTSWorld,
+  wx: number,
+  wy: number,
+  faction?: Faction,
+  padding = 0,
+): RTSUnit | null {
+  let best: RTSUnit | null = null;
+  let bestDist = Infinity;
+  for (const u of world.units) {
+    if (faction && u.faction !== faction) continue;
+    const hitR = u.radius + 14 + padding;
+    const d = Math.hypot(u.x - wx, u.y - 8 - wy);
+    if (d <= hitR && d < bestDist) {
+      bestDist = d;
+      best = u;
+    }
+  }
+  return best;
+}
+
+export function findBuildingAt(
+  world: RTSWorld,
+  wx: number,
+  wy: number,
+  faction?: Faction,
+  padding = 0,
+): RTSBuilding | null {
+  for (const b of world.buildings) {
+    if (faction && b.faction !== faction) continue;
+    const hitR = b.radius + 12 + padding;
+    if (Math.hypot(b.x - wx, b.y - wy) <= hitR) {
+      return b;
+    }
+  }
+  return null;
+}
+
+export function findResourceAt(
+  world: RTSWorld,
+  wx: number,
+  wy: number,
+  padding = 0,
+): ResourceNode | null {
+  for (const r of world.resources) {
+    if (r.amount <= 0) continue;
+    if (Math.hypot(r.x - wx, r.y - wy) <= r.radius + 12 + padding) {
+      return r;
+    }
+  }
+  return null;
+}
+
+// ============================================================================
+// SIMULATION UPDATE LOOP
+// ============================================================================
+
+export function updateWorld(
+  world: RTSWorld,
+  dt: number,
+  spriteRenderers: Record<string, SpriteRenderer>,
+  assistOn: boolean,
+): void {
+  if (world.outcome !== 'none') return;
+
+  world.time += dt;
+  world.alertCooldown = Math.max(0, world.alertCooldown - dt);
+  world.screenShake = Math.max(0, world.screenShake - dt * 18);
+
+  if (world.statusBanner) {
+    world.statusBanner.timer -= dt;
+    if (world.statusBanner.timer <= 0) world.statusBanner = null;
+  }
+
+  // 1. Update buildings (training, bastion healing aura, tower attacks)
+  updateBuildings(world, dt, assistOn);
+
+  // 2. Update units (orders, gathering, building, combat, steering, animations)
+  updateUnits(world, dt, spriteRenderers, assistOn);
+
+  // 3. Update projectiles
+  updateProjectiles(world, dt);
+
+  // 4. Update AI rival faction
+  updateAI(world, dt, assistOn);
+
+  // 5. Update particles, floating texts, markers, pings, resource shake
+  for (let i = world.particles.length - 1; i >= 0; i--) {
+    const p = world.particles[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      world.particles.splice(i, 1);
+      continue;
+    }
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    if (p.gravity) p.vy += p.gravity * dt;
+  }
+
+  for (let i = world.floatingTexts.length - 1; i >= 0; i--) {
+    const t = world.floatingTexts[i];
+    t.life -= dt;
+    t.y -= 28 * dt;
+    if (t.life <= 0) world.floatingTexts.splice(i, 1);
+  }
+
+  for (let i = world.markers.length - 1; i >= 0; i--) {
+    world.markers[i].life -= dt;
+    if (world.markers[i].life <= 0) world.markers.splice(i, 1);
+  }
+
+  for (let i = world.alertPings.length - 1; i >= 0; i--) {
+    world.alertPings[i].life -= dt;
+    if (world.alertPings[i].life <= 0) world.alertPings.splice(i, 1);
+  }
+
+  for (const r of world.resources) {
+    if (r.shakeTimer > 0) r.shakeTimer = Math.max(0, r.shakeTimer - dt);
+  }
+
+  // 6. Periodic Fog of War refresh (every 0.14s for high performance)
+  world.fogDirtyTimer -= dt;
+  if (world.fogDirtyTimer <= 0) {
+    world.fogDirtyTimer = 0.14;
+    updateFogOfWar(world);
+  }
+
+  // 7. Prune selection of dead entities
+  if (world.selectedUnitIds.length > 0) {
+    const aliveSet = new Set(world.units.map((u) => u.id));
+    world.selectedUnitIds = world.selectedUnitIds.filter((id) => aliveSet.has(id));
+  }
+  if (
+    world.selectedBuildingId &&
+    !world.buildings.some((b) => b.id === world.selectedBuildingId)
+  ) {
+    world.selectedBuildingId = null;
+  }
+
+  // 8. Check win / loss conditions
+  const blueBastion = world.buildings.find(
+    (b) => b.faction === 'blue' && b.kind === 'bastion',
+  );
+  const redBastion = world.buildings.find(
+    (b) => b.faction === 'red' && b.kind === 'bastion',
+  );
+
+  if (!redBastion) {
+    world.outcome = 'victory';
+    world.score += 1500 + Math.max(0, Math.round(900 - world.time));
+  } else if (!blueBastion) {
+    world.outcome = 'defeat';
+  }
+}
+
+function updateBuildings(world: RTSWorld, dt: number, assistOn: boolean) {
+  for (const b of world.buildings) {
+    if (b.hitFlashTimer > 0) b.hitFlashTimer = Math.max(0, b.hitFlashTimer - dt);
+    if (b.underConstruction) continue;
+
+    // Training queue
+    if (b.queue.length > 0) {
+      const current = b.queue[0];
+      current.remaining -= dt;
+      if (current.remaining <= 0) {
+        b.queue.shift();
+        const angle = Math.atan2(b.rallyY - b.y, b.rallyX - b.x);
+        const sx = b.x + Math.cos(angle) * (b.radius + 26);
+        const sy = b.y + Math.sin(angle) * (b.radius + 26);
+        const u = spawnUnit(world, b.faction, current.kind, sx, sy, assistOn);
+        if (current.kind === 'bruto') {
+          assignWorkerToNearest(world, u);
+        } else {
+          u.order = 'move';
+          u.targetX = b.rallyX + (Math.random() - 0.5) * 40;
+          u.targetY = b.rallyY + (Math.random() - 0.5) * 40;
+        }
+        emitParticles(
+          world,
+          u.x,
+          u.y,
+          b.faction === 'blue' ? THEME.blueFaction : THEME.redFaction,
+          10,
+          70,
+          4,
+          0.4,
+        );
+        if (b.faction === 'blue') {
+          world.score += 25;
+          gameAudio.playPowerupChime();
+        }
+      }
+    }
+
+    // Bastion Healing Aura
+    if (b.kind === 'bastion') {
+      for (const u of world.units) {
+        if (u.faction === b.faction && u.hp < u.maxHp) {
+          if (Math.hypot(u.x - b.x, u.y - b.y) <= BASTION_HEAL_RADIUS) {
+            u.hp = Math.min(u.maxHp, u.hp + BASTION_HEAL_RATE * dt);
+            u.healEffectTimer -= dt;
+            if (u.healEffectTimer <= 0) {
+              u.healEffectTimer = 0.65;
+              emitParticles(world, u.x, u.y - 12, '#4ade80', 3, 35, 4, 0.55);
+            }
+          }
+        }
+      }
+    }
+
+    // Torre Energética automated lightning defense
+    if (b.kind === 'torre') {
+      const spec = BUILDING_SPECS.torre;
+      b.attackTimer = Math.max(0, b.attackTimer - dt);
+      if (b.attackTimer <= 0 && spec.attackRange && spec.attackDamage) {
+        let target: RTSUnit | null = null;
+        let bestD = spec.attackRange;
+        for (const u of world.units) {
+          if (u.faction === b.faction) continue;
+          const d = Math.hypot(u.x - b.x, u.y - b.y);
+          if (d <= bestD) {
+            bestD = d;
+            target = u;
+          }
+        }
+        if (target) {
+          b.attackTimer = spec.attackCooldown ?? 1.05;
+          world.projectiles.push({
+            id: nextId(world, 'p'),
+            faction: b.faction,
+            element: 'lightning',
+            x: b.x,
+            y: b.y - 44,
+            startX: b.x,
+            startY: b.y - 44,
+            targetX: target.x,
+            targetY: target.y - 10,
+            targetId: target.id,
+            speed: 580,
+            damage: spec.attackDamage,
+            isSiege: false,
+            life: 0.9,
+            maxLife: 0.9,
+          });
+          if (b.faction === 'blue' || getFogStateAt(world, b.x, b.y) === 2) {
+            gameAudio.playArcadeLaser();
+          }
+        }
+      }
+    }
+  }
+}
+
+function updateUnits(
+  world: RTSWorld,
+  dt: number,
+  spriteRenderers: Record<string, SpriteRenderer>,
+  assistOn: boolean,
+) {
+  const gatherGlobal = getConfig('gatherSpeedMultiplier');
+
+  for (const u of world.units) {
+    u.attackTimer = Math.max(0, u.attackTimer - dt);
+    u.attackAnimTimer = Math.max(0, u.attackAnimTimer - dt);
+    u.hitFlashTimer = Math.max(0, u.hitFlashTimer - dt);
+    u.vx = 0;
+    u.vy = 0;
+
+    let desiredAction: 'idle' | 'move' | 'attack' = 'idle';
+
+    // Auto-acquire nearby enemies when idle (combat units)
+    if (u.order === 'idle' && u.kind !== 'bruto') {
+      const aggroRange = Math.max(220, u.range + 95);
+      const nearestEnemy = findNearestHostile(world, u.faction, u.x, u.y, aggroRange);
+      if (nearestEnemy) {
+        u.order = 'attack';
+        u.targetEntityId = nearestEnemy.id;
+      }
+    }
+
+    // --- HANDLE ORDERS ---
+    if (u.order === 'move') {
+      const dx = u.targetX - u.x;
+      const dy = u.targetY - u.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= 12) {
+        u.order = 'idle';
+      } else {
+        u.vx = (dx / dist) * u.speed;
+        u.vy = (dy / dist) * u.speed;
+        desiredAction = 'move';
+      }
+    } else if (u.order === 'gather' && u.kind === 'bruto') {
+      const res = world.resources.find(
+        (r) => r.id === u.targetResourceId && r.amount > 0,
+      );
+      if (!res) {
+        assignWorkerToNearest(world, u, u.carryType ?? undefined);
+        if (!u.targetResourceId) u.order = 'idle';
+      } else {
+        const dist = Math.hypot(res.x - u.x, res.y - u.y);
+        const reach = res.radius + u.radius + 14;
+        if (dist > reach) {
+          u.vx = ((res.x - u.x) / dist) * u.speed;
+          u.vy = ((res.y - u.y) / dist) * u.speed;
+          desiredAction = 'move';
+        } else {
+          u.facingRight = res.x >= u.x;
+          desiredAction = 'attack';
+          const upMult = world.factions[u.faction].upgrades.gather_up ? 1.25 : 1.0;
+          const assistBoost = assistOn && u.faction === 'blue' ? 1.15 : 1.0;
+          u.gatherTimer += dt * gatherGlobal * upMult * assistBoost;
+          if (Math.random() < dt * 4.5) {
+            res.shakeTimer = 0.14;
+            emitParticles(
+              world,
+              res.x + (Math.random() - 0.5) * 20,
+              res.y - 8,
+              RESOURCE_LABELS[res.type].color,
+              2,
+              50,
+              4,
+              0.35,
+            );
+          }
+          if (u.gatherTimer >= WORKER_GATHER_DURATION) {
+            u.gatherTimer = 0;
+            const take = Math.min(WORKER_CARRY_CAPACITY, res.amount);
+            res.amount -= take;
+            u.carryType = res.type;
+            u.carryAmount = take;
+            u.order = 'return';
+          }
+        }
+      }
+    } else if (u.order === 'return' && u.kind === 'bruto') {
+      const bastion = world.buildings.find(
+        (b) => b.faction === u.faction && b.kind === 'bastion',
+      );
+      if (!bastion) {
+        u.order = 'idle';
+      } else {
+        const dist = Math.hypot(bastion.x - u.x, bastion.y - u.y);
+        const reach = bastion.radius + u.radius + 18;
+        if (dist > reach) {
+          u.vx = ((bastion.x - u.x) / dist) * u.speed;
+          u.vy = ((bastion.y - u.y) / dist) * u.speed;
+          desiredAction = 'move';
+        } else {
+          if (u.carryType && u.carryAmount > 0) {
+            world.factions[u.faction].resources[u.carryType] += u.carryAmount;
+            if (u.faction === 'blue') {
+              world.score += Math.round(u.carryAmount * 0.5);
+              addFloatingText(
+                world,
+                bastion.x + (Math.random() - 0.5) * 35,
+                bastion.y - 45,
+                `+${u.carryAmount} ${RESOURCE_LABELS[u.carryType].short}`,
+                RESOURCE_LABELS[u.carryType].color,
+                0.85,
+              );
+              gameAudio.playCoinPickup();
+            }
+          }
+          u.carryAmount = 0;
+          if (u.targetResourceId) {
+            u.order = 'gather';
+          } else {
+            assignWorkerToNearest(world, u, u.carryType ?? undefined);
+          }
+        }
+      }
+    } else if (u.order === 'build' && u.kind === 'bruto') {
+      const b = world.buildings.find(
+        (item) => item.id === u.targetEntityId && item.faction === u.faction,
+      );
+      if (!b || (!b.underConstruction && b.hp >= b.maxHp)) {
+        u.order = 'idle';
+        u.targetEntityId = null;
+        assignWorkerToNearest(world, u);
+      } else {
+        const dist = Math.hypot(b.x - u.x, b.y - u.y);
+        const reach = b.radius + u.radius + 18;
+        if (dist > reach) {
+          u.vx = ((b.x - u.x) / dist) * u.speed;
+          u.vy = ((b.y - u.y) / dist) * u.speed;
+          desiredAction = 'move';
+        } else {
+          u.facingRight = b.x >= u.x;
+          desiredAction = 'attack';
+          const upMult = world.factions[u.faction].upgrades.gather_up ? 1.25 : 1.0;
+          const work = BUILDING_CONSTRUCTION_RATE * upMult * dt;
+          b.hp = Math.min(b.maxHp, b.hp + work);
+          if (b.underConstruction) {
+            b.buildProgress = clamp(b.hp / b.maxHp, 0, 1);
+            if (Math.random() < dt * 6) {
+              emitParticles(world, b.x + (Math.random() - 0.5) * 40, b.y, THEME.gold, 2, 55, 4, 0.35);
+            }
+            if (b.hp >= b.maxHp) {
+              b.underConstruction = false;
+              b.buildProgress = 1;
+              world.factions[b.faction].buildingsBuilt += 1;
+              emitParticles(world, b.x, b.y - 16, THEME.goldLight, 18, 95, 5, 0.65);
+              if (b.faction === 'blue') {
+                world.score += 100;
+                addFloatingText(
+                  world,
+                  b.x,
+                  b.y - 50,
+                  `¡${BUILDING_SPECS[b.kind].name} listo!`,
+                  THEME.goldLight,
+                  1.05,
+                );
+                gameAudio.playPowerupChime();
+              }
+            }
+          }
+        }
+      }
+    } else if (u.order === 'attack') {
+      const targetUnit = world.units.find(
+        (other) => other.id === u.targetEntityId && other.faction !== u.faction,
+      );
+      const targetBuilding = !targetUnit
+        ? world.buildings.find(
+            (b) => b.id === u.targetEntityId && b.faction !== u.faction,
+          )
+        : undefined;
+
+      const tx = targetUnit?.x ?? targetBuilding?.x;
+      const ty = targetUnit?.y ?? targetBuilding?.y;
+      const tRadius = targetUnit?.radius ?? targetBuilding?.radius ?? 0;
+
+      if (tx === undefined || ty === undefined) {
+        const nextTarget = findNearestHostile(world, u.faction, u.x, u.y, 320);
+        if (nextTarget) {
+          u.targetEntityId = nextTarget.id;
+        } else {
+          u.order = 'idle';
+          u.targetEntityId = null;
+        }
+      } else {
+        const dist = Math.hypot(tx - u.x, ty - u.y);
+        const effRange = u.range + tRadius;
+        if (dist > effRange) {
+          u.vx = ((tx - u.x) / dist) * u.speed;
+          u.vy = ((ty - u.y) / dist) * u.speed;
+          desiredAction = 'move';
+        } else {
+          u.facingRight = tx >= u.x;
+          desiredAction = u.attackAnimTimer > 0 ? 'attack' : 'idle';
+          if (u.attackTimer <= 0) {
+            const spec = UNIT_SPECS[u.kind];
+            u.attackTimer = spec.attackCooldown;
+            u.attackAnimTimer = 0.42;
+            desiredAction = 'attack';
+            performUnitAttack(world, u, targetUnit, targetBuilding);
+          }
+        }
+      }
+    }
+
+    // --- BOIDS SEPARATION (smooth anti-overlap) ---
+    let sepX = 0;
+    let sepY = 0;
+    for (const other of world.units) {
+      if (other.id === u.id) continue;
+      const dx = u.x - other.x;
+      const dy = u.y - other.y;
+      const dist = Math.hypot(dx, dy);
+      const minDist = u.radius + other.radius + 4;
+      if (dist > 0.01 && dist < minDist) {
+        const push = ((minDist - dist) / minDist) * 115;
+        sepX += (dx / dist) * push;
+        sepY += (dy / dist) * push;
+      } else if (dist <= 0.01) {
+        sepX += (Math.random() - 0.5) * 40;
+        sepY += (Math.random() - 0.5) * 40;
+      }
+    }
+
+    // Gentle building push-out
+    for (const b of world.buildings) {
+      const dx = u.x - b.x;
+      const dy = u.y - b.y;
+      const dist = Math.hypot(dx, dy);
+      const minDist = u.radius + b.radius + 4;
+      if (dist < minDist) {
+        const nx = dist > 0.01 ? dx / dist : 1;
+        const ny = dist > 0.01 ? dy / dist : 0;
+        const push = (minDist - dist) * 6;
+        sepX += nx * push;
+        sepY += ny * push;
+      }
+    }
+
+    u.x = clamp(u.x + (u.vx + sepX) * dt, 35, world.width - 35);
+    u.y = clamp(u.y + (u.vy + sepY) * dt, 35, world.height - 35);
+
+    if (Math.abs(u.vx) > 2) {
+      u.facingRight = u.vx > 0;
+    }
+
+    if (desiredAction === 'move') {
+      u.bobPhase += dt * 9;
+    }
+
+    // Advance sprite animation state
+    const rendererKey =
+      u.evoStage === 2 &&
+      (u.kind === 'draconis' || u.kind === 'aquarius' || u.kind === 'botanicus')
+        ? `${u.kind}_rex`
+        : u.kind;
+    const renderer = spriteRenderers[rendererKey];
+    if (renderer) {
+      if (u.animState.currentAction !== desiredAction) {
+        u.animState = {
+          currentAction: desiredAction,
+          currentFrame: 0,
+          timer: 0,
+        };
+      }
+      u.animState = renderer.getNextState(u.animState, dt);
+    }
+  }
+}
+
+function findNearestHostile(
+  world: RTSWorld,
+  myFaction: Faction,
+  x: number,
+  y: number,
+  maxDist: number,
+): {id: string; x: number; y: number} | null {
+  let best: {id: string; x: number; y: number} | null = null;
+  let bestD = maxDist;
+  for (const u of world.units) {
+    if (u.faction === myFaction) continue;
+    const d = Math.hypot(u.x - x, u.y - y);
+    if (d < bestD) {
+      bestD = d;
+      best = u;
+    }
+  }
+  if (best) return best;
+  for (const b of world.buildings) {
+    if (b.faction === myFaction) continue;
+    const d = Math.hypot(b.x - x, b.y - y);
+    if (d < bestD) {
+      bestD = d;
+      best = b;
+    }
+  }
+  return best;
+}
+
+function performUnitAttack(
+  world: RTSWorld,
+  attacker: RTSUnit,
+  targetUnit?: RTSUnit,
+  targetBuilding?: RTSBuilding,
+) {
+  const isRanged =
+    attacker.kind === 'aquarius' ||
+    attacker.kind === 'botanicus' ||
+    attacker.kind === 'sparklet' ||
+    attacker.kind === 'terralith';
+  const tx = targetUnit?.x ?? targetBuilding?.x ?? attacker.x;
+  const ty = targetUnit?.y ?? targetBuilding?.y ?? attacker.y;
+  const targetId = targetUnit?.id ?? targetBuilding?.id ?? '';
+  const visible =
+    attacker.faction === 'blue' || getFogStateAt(world, attacker.x, attacker.y) === 2;
+
+  if (isRanged) {
+    const speedMap: Record<UnitKind, number> = {
+      bruto: 320,
+      draconis: 320,
+      aquarius: 430,
+      botanicus: 370,
+      sparklet: 600,
+      terralith: 290,
+    };
+    world.projectiles.push({
+      id: nextId(world, 'p'),
+      faction: attacker.faction,
+      element: attacker.element,
+      x: attacker.x,
+      y: attacker.y - 16,
+      startX: attacker.x,
+      startY: attacker.y - 16,
+      targetX: tx,
+      targetY: ty - 10,
+      targetId,
+      speed: speedMap[attacker.kind],
+      damage: attacker.attack,
+      isSiege: attacker.kind === 'terralith',
+      life: 1.4,
+      maxLife: 1.4,
+    });
+    if (visible) {
+      if (attacker.kind === 'sparklet' || attacker.kind === 'aquarius') {
+        gameAudio.playArcadeLaser();
+      } else {
+        gameAudio.playMeleePunch();
+      }
+    }
+  } else {
+    // Immediate melee hit
+    applyDamage(
+      world,
+      attacker.faction,
+      attacker.element,
+      attacker.attack,
+      targetId,
+      false,
+    );
+    if (visible) {
+      if (attacker.kind === 'draconis') {
+        gameAudio.playSwordClash();
+      } else {
+        gameAudio.playMeleePunch();
+      }
+    }
+  }
+}
+
+function updateProjectiles(world: RTSWorld, dt: number) {
+  for (let i = world.projectiles.length - 1; i >= 0; i--) {
+    const p = world.projectiles[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      world.projectiles.splice(i, 1);
+      continue;
+    }
+
+    // Track target slightly for crisp hit feel
+    const tUnit = world.units.find((u) => u.id === p.targetId);
+    const tBld = !tUnit
+      ? world.buildings.find((b) => b.id === p.targetId)
+      : undefined;
+    if (tUnit) {
+      p.targetX = tUnit.x;
+      p.targetY = tUnit.y - 10;
+    } else if (tBld) {
+      p.targetX = tBld.x;
+      p.targetY = tBld.y - 10;
+    }
+
+    const dx = p.targetX - p.x;
+    const dy = p.targetY - p.y;
+    const dist = Math.hypot(dx, dy);
+    const step = p.speed * dt;
+    if (dist <= step + 14) {
+      applyDamage(world, p.faction, p.element, p.damage, p.targetId, p.isSiege);
+      world.projectiles.splice(i, 1);
+    } else {
+      p.x += (dx / dist) * step;
+      p.y += (dy / dist) * step;
+    }
+  }
+}
+
+function applyDamage(
+  world: RTSWorld,
+  attackerFaction: Faction,
+  attackerElement: ElementType,
+  rawDamage: number,
+  targetId: string,
+  isSiege: boolean,
+) {
+  const elemColorMap: Record<ElementType, string> = {
+    fire: THEME.fire,
+    water: THEME.water,
+    plant: THEME.plant,
+    lightning: THEME.lightning,
+    siege: THEME.siege,
+    worker: THEME.worker,
+  };
+  const vfxColor = elemColorMap[attackerElement];
+
+  const uIdx = world.units.findIndex((u) => u.id === targetId);
+  if (uIdx !== -1) {
+    const target = world.units[uIdx];
+    const {mult, label} = getElementalMultiplier(
+      attackerElement,
+      target.element,
+      false,
+    );
+    const dmg = Math.max(2, Math.round(rawDamage * mult - target.defense * 0.45));
+    target.hp -= dmg;
+    target.hitFlashTimer = 0.14;
+
+    emitParticles(world, target.x, target.y - 12, vfxColor, 6, 85, 4, 0.35);
+    if (label && getFogStateAt(world, target.x, target.y) === 2) {
+      addFloatingText(world, target.x, target.y - 34, label, vfxColor, 1.05);
+    }
+
+    if (target.faction === 'blue') {
+      triggerUnderAttackAlert(world, target.x, target.y);
+    } else if (target.faction === 'red') {
+      world.ai.defendTargetId =
+        findNearestHostile(world, 'red', target.x, target.y, 260)?.id ?? null;
+    }
+
+    if (target.hp <= 0) {
+      emitParticles(world, target.x, target.y - 10, '#f8fafc', 12, 110, 5, 0.48);
+      world.units.splice(uIdx, 1);
+      world.factions[attackerFaction].enemiesDefeated += 1;
+      if (attackerFaction === 'blue') {
+        world.score += 60;
+      }
+    }
+    return;
+  }
+
+  const bIdx = world.buildings.findIndex((b) => b.id === targetId);
+  if (bIdx !== -1) {
+    const b = world.buildings[bIdx];
+    const {mult, label} = getElementalMultiplier(attackerElement, 'worker', true);
+    const dmg = Math.max(4, Math.round(rawDamage * mult));
+    b.hp -= dmg;
+    b.hitFlashTimer = 0.14;
+
+    emitParticles(world, b.x + (Math.random() - 0.5) * 30, b.y - 14, vfxColor, isSiege ? 14 : 6, isSiege ? 130 : 80, isSiege ? 6 : 4, 0.45);
+    if (isSiege) {
+      world.screenShake = Math.max(world.screenShake, 6);
+      if (getFogStateAt(world, b.x, b.y) >= 1) {
+        gameAudio.playChiptuneExplosion();
+      }
+    }
+    if (label && getFogStateAt(world, b.x, b.y) >= 1) {
+      addFloatingText(world, b.x, b.y - 52, label, THEME.goldLight, 1.15);
+    }
+
+    if (b.faction === 'blue') {
+      triggerUnderAttackAlert(world, b.x, b.y);
+    } else if (b.faction === 'red') {
+      world.ai.defendTargetId =
+        findNearestHostile(world, 'red', b.x, b.y, 380)?.id ?? null;
+    }
+
+    if (b.hp <= 0) {
+      emitParticles(world, b.x, b.y - 10, '#fb923c', 28, 165, 7, 0.85);
+      emitParticles(world, b.x, b.y - 10, '#fef08a', 16, 130, 5, 0.65);
+      world.screenShake = Math.max(world.screenShake, 11);
+      gameAudio.playChiptuneExplosion();
+      world.buildings.splice(bIdx, 1);
+      world.factions[attackerFaction].buildingsDestroyed += 1;
+      if (attackerFaction === 'blue') {
+        world.score += b.kind === 'bastion' ? 1200 : 250;
+      }
+    }
+  }
+}
+
+// ============================================================================
+// AUTONOMOUS RIVAL AI (RED FACTION)
+// ============================================================================
+
+function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
+  const ai = world.ai;
+  const red = world.factions.red;
+  const aggression = getConfig('aiAggression') * (assistOn ? 0.8 : 1.0);
+  const redBastion = world.buildings.find(
+    (b) => b.faction === 'red' && b.kind === 'bastion',
+  );
+  if (!redBastion) return;
+
+  // Small steady resource trickle so AI stays competitive even if a node depletes
+  red.resources.bayas += dt * 4.5 * aggression;
+  red.resources.madera += dt * 4.5 * aggression;
+  red.resources.piedra += dt * 2.5 * aggression;
+  red.resources.polvo += dt * 3.0 * aggression;
+
+  ai.thinkTimer -= dt;
+  ai.waveTimer -= dt * aggression;
+  ai.eraTimer -= dt * aggression;
+
+  if (ai.thinkTimer <= 0) {
+    ai.thinkTimer = 2.6;
+
+    // 1. Keep workers busy
+    const redWorkers = world.units.filter(
+      (u) => u.faction === 'red' && u.kind === 'bruto',
+    );
+    const desiredOrder: ResourceType[] = ['bayas', 'madera', 'polvo', 'piedra'];
+    redWorkers.forEach((w, idx) => {
+      if (w.order === 'idle') {
+        assignWorkerToNearest(world, w, desiredOrder[idx % desiredOrder.length]);
+      }
+    });
+
+    // 2. Train up to 5 workers
+    if (redWorkers.length < 5 && redBastion.queue.length === 0) {
+      queueUnitTraining(world, 'red', redBastion.id, 'bruto');
+    }
+
+    // 3. Build structures progressively around Red Base
+    const redDojo = world.buildings.find(
+      (b) => b.faction === 'red' && b.kind === 'dojo',
+    );
+    const redLab = world.buildings.find(
+      (b) => b.faction === 'red' && b.kind === 'laboratorio',
+    );
+    const redTowers = world.buildings.filter(
+      (b) => b.faction === 'red' && b.kind === 'torre',
+    );
+    const {pop, maxPop} = getFactionPop(world, 'red');
+
+    const tryBuildNearBase = (kind: BuildingKind, ox: number, oy: number) => {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const angle = (attempt / 8) * Math.PI * 2;
+        const bx = redBastion.x + ox + Math.cos(angle) * (attempt * 32);
+        const by = redBastion.y + oy + Math.sin(angle) * (attempt * 32);
+        if (isPlacementValid(world, kind, bx, by, 'red')) {
+          return placeBuildingAt(world, 'red', kind, bx, by);
+        }
+      }
+      return false;
+    };
+
+    if (pop >= maxPop - 2 && maxPop < 30) {
+      tryBuildNearBase('refugio', -185, 110);
+    }
+    if (!redDojo) {
+      tryBuildNearBase('dojo', -205, 165);
+    }
+    if (red.era >= 2 && !redLab) {
+      tryBuildNearBase('laboratorio', -95, 220);
+    }
+    if (red.era >= 2 && redTowers.length < 2) {
+      tryBuildNearBase(
+        'torre',
+        redTowers.length === 0 ? -245 : -130,
+        redTowers.length === 0 ? 40 : 250,
+      );
+    }
+
+    // 4. Advance Era & research upgrades
+    if (ai.eraTimer <= 0 && red.era < 3) {
+      if (advanceFactionEra(world, 'red')) {
+        ai.eraTimer = 115;
+      }
+    }
+    if (redLab && !redLab.underConstruction) {
+      if (!red.upgrades.evo_major && red.era >= 2) {
+        researchFactionUpgrade(world, 'red', 'evo_major', assistOn);
+      } else if (!red.upgrades.attack_up && red.era >= 2) {
+        researchFactionUpgrade(world, 'red', 'attack_up', assistOn);
+      } else if (!red.upgrades.evo_rex && red.era >= 3) {
+        researchFactionUpgrade(world, 'red', 'evo_rex', assistOn);
+      }
+    }
+
+    // 5. Train diverse elemental army at Dojo
+    if (redDojo && !redDojo.underConstruction && redDojo.queue.length < 2) {
+      const pool: UnitKind[] =
+        red.era >= 3
+          ? ['draconis', 'aquarius', 'botanicus', 'terralith', 'sparklet']
+          : ['draconis', 'aquarius', 'botanicus', 'sparklet'];
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      queueUnitTraining(world, 'red', redDojo.id, pick);
+    }
+
+    // 6. Base defense if attacked
+    if (ai.defendTargetId) {
+      const threat =
+        world.units.find((u) => u.id === ai.defendTargetId) ??
+        world.buildings.find((b) => b.id === ai.defendTargetId);
+      if (!threat) {
+        ai.defendTargetId = null;
+      } else {
+        for (const u of world.units) {
+          if (u.faction === 'red' && u.kind !== 'bruto' && u.order === 'idle') {
+            u.order = 'attack';
+            u.targetEntityId = threat.id;
+          }
+        }
+      }
+    }
+  }
+
+  // Launch tactical attack waves toward Blue Bastion
+  if (ai.waveTimer <= 0) {
+    const redFighters = world.units.filter(
+      (u) => u.faction === 'red' && u.kind !== 'bruto' && u.order !== 'attack',
+    );
+    const blueBastion = world.buildings.find(
+      (b) => b.faction === 'blue' && b.kind === 'bastion',
+    );
+    const minWaveSize = Math.min(6, 2 + ai.waveCount);
+    if (blueBastion && redFighters.length >= minWaveSize) {
+      ai.waveCount += 1;
+      ai.waveTimer = Math.max(24, 42 - ai.waveCount * 2.5);
+      for (const u of redFighters) {
+        u.order = 'attack';
+        u.targetEntityId = blueBastion.id;
+        u.targetX = blueBastion.x;
+        u.targetY = blueBastion.y;
+      }
+    } else {
+      ai.waveTimer = 8;
+    }
+  }
+}
+
+// ============================================================================
+// HUD SNAPSHOT BUILDER
+// ============================================================================
+
+export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
+  const blue = world.factions.blue;
+  const {pop, maxPop} = getFactionPop(world, 'blue');
+  const hasDojo = world.buildings.some(
+    (b) => b.faction === 'blue' && b.kind === 'dojo' && !b.underConstruction,
+  );
+  const hasLab = world.buildings.some(
+    (b) =>
+      b.faction === 'blue' &&
+      b.kind === 'laboratorio' &&
+      !b.underConstruction,
+  );
+
+  let selection: SelectionSummary = {
+    kind: 'none',
+    title: 'Sin Selección',
+    subtitle: 'Toca una unidad o edificio para dar órdenes',
+  };
+
+  if (world.selectedUnitIds.length === 1) {
+    const u = world.units.find((item) => item.id === world.selectedUnitIds[0]);
+    if (u) {
+      const spec = UNIT_SPECS[u.kind];
+      const name =
+        u.evoStage === 2
+          ? spec.rexName
+          : u.evoStage === 1
+            ? spec.majorName
+            : spec.name;
+      selection = {
+        kind: 'unit',
+        title: name,
+        subtitle: spec.role,
+        hp: Math.ceil(u.hp),
+        maxHp: u.maxHp,
+        attack: u.attack,
+        defense: u.defense,
+        element: u.element,
+        elementLabel: spec.elementLabel,
+        bonusHint: spec.bonusHint,
+        hasBruto: u.kind === 'bruto',
+        isEnemy: u.faction === 'red',
+      };
+    }
+  } else if (world.selectedUnitIds.length > 1) {
+    const units = world.units.filter((u) => world.selectedUnitIds.includes(u.id));
+    const hasBruto = units.some((u) => u.kind === 'bruto');
+    const hpSum = units.reduce((acc, u) => acc + u.hp, 0);
+    const maxSum = units.reduce((acc, u) => acc + u.maxHp, 0);
+    selection = {
+      kind: 'group',
+      title: `Escuadrón (${units.length})`,
+      subtitle: hasBruto
+        ? 'Incluye Brutos constructores'
+        : 'Listo para moverse o atacar',
+      hp: Math.ceil(hpSum),
+      maxHp: Math.ceil(maxSum),
+      unitCount: units.length,
+      hasBruto,
+    };
+  } else if (world.selectedBuildingId) {
+    const b = world.buildings.find((item) => item.id === world.selectedBuildingId);
+    if (b) {
+      const spec = BUILDING_SPECS[b.kind];
+      const q = b.queue[0];
+      selection = {
+        kind: 'building',
+        title: spec.name,
+        subtitle: b.underConstruction
+          ? `En construcción (${Math.round(b.buildProgress * 100)}%)`
+          : spec.description,
+        hp: Math.ceil(b.hp),
+        maxHp: b.maxHp,
+        buildingKind: b.kind,
+        underConstruction: b.underConstruction,
+        buildProgress: b.buildProgress,
+        queueCount: b.queue.length,
+        queueProgress: q ? clamp(1 - q.remaining / q.total, 0, 1) : 0,
+        isEnemy: b.faction === 'red',
+      };
+    }
+  }
+
+  return {
+    resources: {
+      bayas: Math.floor(blue.resources.bayas),
+      madera: Math.floor(blue.resources.madera),
+      piedra: Math.floor(blue.resources.piedra),
+      polvo: Math.floor(blue.resources.polvo),
+    },
+    pop,
+    maxPop,
+    era: blue.era,
+    upgrades: {...blue.upgrades},
+    hasDojo,
+    hasLab,
+    time: world.time,
+    score: Math.floor(world.score),
+    placementKind: world.placementKind,
+    selection,
+    statusBanner: world.statusBanner
+      ? {text: world.statusBanner.text, color: world.statusBanner.color}
+      : null,
+    stats: {
+      unitsCreated: blue.unitsCreated,
+      enemiesDefeated: blue.enemiesDefeated,
+      buildingsDestroyed: blue.buildingsDestroyed,
+      eraReached: blue.era,
+      time: world.time,
+    },
+  };
+}
+
+// ============================================================================
+// MAIN CANVAS & MINIMAP RENDERER
+// ============================================================================
+
+export function renderBattlefield(
+  ctx: CanvasRenderingContext2D,
+  world: RTSWorld,
+  viewW: number,
+  viewH: number,
+  terrainCanvas: HTMLCanvasElement | null,
+  fogCanvas: HTMLCanvasElement | null,
+  assets: Record<string, HTMLImageElement | null>,
+  spriteRenderers: Record<string, SpriteRenderer>,
+  selectionBox: {x1: number; y1: number; x2: number; y2: number} | null,
+  hoverWorld: {x: number; y: number} | null,
+) {
+  ctx.clearRect(0, 0, viewW, viewH);
+  ctx.imageSmoothingEnabled = false;
+
+  const shakeX =
+    world.screenShake > 0.1
+      ? (Math.random() - 0.5) * world.screenShake * 1.4
+      : 0;
+  const shakeY =
+    world.screenShake > 0.1
+      ? (Math.random() - 0.5) * world.screenShake * 1.4
+      : 0;
+  const camX = Math.round(world.camX + shakeX);
+  const camY = Math.round(world.camY + shakeY);
+
+  ctx.save();
+  ctx.translate(-camX, -camY);
+
+  // 1. Cached terrain layer
+  if (terrainCanvas) {
+    const sx = clamp(camX, 0, Math.max(0, world.width - 1));
+    const sy = clamp(camY, 0, Math.max(0, world.height - 1));
+    const sw = Math.min(viewW + 4, world.width - sx);
+    const sh = Math.min(viewH + 4, world.height - sy);
+    if (sw > 0 && sh > 0) {
+      ctx.drawImage(terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+    }
+  } else {
+    ctx.fillStyle = THEME.grassBase;
+    ctx.fillRect(camX, camY, viewW, viewH);
+  }
+
+  // 2. Bastion healing aura ring (subtle emerald pulse)
+  for (const b of world.buildings) {
+    if (b.kind === 'bastion' && !b.underConstruction && b.faction === 'blue') {
+      const pulse = 0.5 + 0.5 * Math.sin(world.time * 2.5);
+      ctx.save();
+      ctx.strokeStyle = `rgba(74, 222, 128, ${0.14 + pulse * 0.1})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, Math.max(0, BASTION_HEAL_RADIUS), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 3. Ground order markers
+  for (const m of world.markers) {
+    const t = 1 - m.life / m.maxLife;
+    const r = Math.max(2, 8 + t * 24);
+    ctx.save();
+    ctx.globalAlpha = clamp(m.life / m.maxLife, 0, 1);
+    ctx.strokeStyle = m.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y, r, r * 0.65, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4. Depth-sorted entities (Resources, Buildings, Units) by Y coordinate
+  type DrawItem = {y: number; draw: () => void};
+  const drawList: DrawItem[] = [];
+
+  const inView = (x: number, y: number, pad = 160) =>
+    x >= camX - pad &&
+    x <= camX + viewW + pad &&
+    y >= camY - pad &&
+    y <= camY + viewH + pad;
+
+  // Resources
+  for (const res of world.resources) {
+    if (res.amount <= 0 || !inView(res.x, res.y, 120)) continue;
+    if (getFogStateAt(world, res.x, res.y) === 0) continue;
+    drawList.push({
+      y: res.y,
+      draw: () => drawResourceNode(ctx, res, assets),
+    });
+  }
+
+  // Buildings
+  for (const b of world.buildings) {
+    if (!inView(b.x, b.y, 180)) continue;
+    const fog = getFogStateAt(world, b.x, b.y);
+    if (b.faction === 'red' && fog === 0) continue;
+    drawList.push({
+      y: b.y,
+      draw: () =>
+        drawBuildingEntity(
+          ctx,
+          b,
+          assets,
+          world.selectedBuildingId === b.id,
+          world.time,
+        ),
+    });
+  }
+
+  // Units
+  for (const u of world.units) {
+    if (!inView(u.x, u.y, 120)) continue;
+    if (u.faction === 'red' && getFogStateAt(world, u.x, u.y) < 2) continue;
+    drawList.push({
+      y: u.y,
+      draw: () =>
+        drawUnitEntity(
+          ctx,
+          u,
+          assets,
+          spriteRenderers,
+          world.selectedUnitIds.includes(u.id),
+          world.time,
+        ),
+    });
+  }
+
+  drawList.sort((a, b) => a.y - b.y);
+  for (const item of drawList) {
+    item.draw();
+  }
+
+  // 5. Projectiles
+  for (const p of world.projectiles) {
+    if (!inView(p.x, p.y, 100)) continue;
+    if (p.faction === 'red' && getFogStateAt(world, p.x, p.y) < 2) continue;
+    drawProjectile(ctx, p);
+  }
+
+  // 6. Particles
+  for (const pt of world.particles) {
+    if (!inView(pt.x, pt.y, 60)) continue;
+    ctx.save();
+    ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+    ctx.restore();
+  }
+
+  // 7. Fog of War overlay
+  if (getConfig('fogOfWarEnabled') && fogCanvas) {
+    drawFogLayer(ctx, world, fogCanvas, camX, camY, viewW, viewH);
+  }
+
+  // 8. Building Placement Ghost Preview (drawn above Fog for clear affordance)
+  if (world.placementKind && hoverWorld) {
+    const valid = isPlacementValid(
+      world,
+      world.placementKind,
+      hoverWorld.x,
+      hoverWorld.y,
+      'blue',
+    );
+    const spec = BUILDING_SPECS[world.placementKind];
+    ctx.save();
+    ctx.fillStyle = valid
+      ? 'rgba(74, 222, 128, 0.28)'
+      : 'rgba(248, 113, 113, 0.34)';
+    ctx.strokeStyle = valid ? '#4ade80' : '#f87171';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(
+      hoverWorld.x,
+      hoverWorld.y,
+      Math.max(4, spec.radius),
+      Math.max(4, spec.radius * 0.72),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.65;
+    drawBuildingSpriteOnly(ctx, world.placementKind, hoverWorld.x, hoverWorld.y, assets);
+    ctx.restore();
+  }
+
+  // 9. Floating combat/resource texts
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const ft of world.floatingTexts) {
+    if (!inView(ft.x, ft.y, 120)) continue;
+    ctx.globalAlpha = clamp(ft.life / ft.maxLife, 0, 1);
+    ctx.font = `bold ${Math.round(13 * ft.scale)}px "Chakra Petch", monospace`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#090d0a';
+    ctx.strokeText(ft.text, ft.x, ft.y);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, ft.x, ft.y);
+  }
+  ctx.restore();
+
+  ctx.restore(); // End world camera transform
+
+  // 10. Screen-space Selection Marquee Box
+  if (selectionBox) {
+    const bx = Math.min(selectionBox.x1, selectionBox.x2);
+    const by = Math.min(selectionBox.y1, selectionBox.y2);
+    const bw = Math.abs(selectionBox.x2 - selectionBox.x1);
+    const bh = Math.abs(selectionBox.y2 - selectionBox.y1);
+    if (bw > 4 || bh > 4) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(74, 222, 128, 0.18)';
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 2;
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.restore();
+    }
+  }
+}
+
+function drawResourceNode(
+  ctx: CanvasRenderingContext2D,
+  res: ResourceNode,
+  assets: Record<string, HTMLImageElement | null>,
+) {
+  const shakeX = res.shakeTimer > 0 ? Math.sin(res.shakeTimer * 55) * 3 : 0;
+
+  // Contact shadow
+  ctx.fillStyle = 'rgba(10, 18, 8, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(
+    res.x,
+    res.y + res.radius * 0.45,
+    Math.max(4, res.radius * 1.05),
+    Math.max(4, res.radius * 0.52),
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  const imgKeyMap: Record<ResourceType, string> = {
+    bayas: 'berry_bush',
+    madera: 'exotic_tree',
+    piedra: 'stone_quarry',
+    polvo: 'stardust_vein',
+  };
+  const dimMap: Record<ResourceType, {w: number; h: number}> = {
+    bayas: {
+      w: getConfig('assetBerryBushWidth'),
+      h: getConfig('assetBerryBushHeight'),
+    },
+    madera: {
+      w: getConfig('assetExoticTreeWidth'),
+      h: getConfig('assetExoticTreeHeight'),
+    },
+    piedra: {
+      w: getConfig('assetStoneQuarryWidth'),
+      h: getConfig('assetStoneQuarryHeight'),
+    },
+    polvo: {
+      w: getConfig('assetStardustVeinWidth'),
+      h: getConfig('assetStardustVeinHeight'),
+    },
+  };
+
+  const {w, h} = dimMap[res.type];
+  const dx = res.x - w / 2 + shakeX;
+  const dy = res.y - h * 0.72;
+
+  drawAsset(ctx, assets[imgKeyMap[res.type]], dx, dy, w, h, (fCtx) => {
+    fCtx.fillStyle = RESOURCE_LABELS[res.type].color;
+    fCtx.beginPath();
+    fCtx.arc(res.x, res.y, Math.max(4, res.radius), 0, Math.PI * 2);
+    fCtx.fill();
+  });
+
+  // Remaining quantity bar if partially harvested
+  if (res.amount < res.maxAmount) {
+    const bw = 34;
+    const bh = 4;
+    const ratio = clamp(res.amount / res.maxAmount, 0, 1);
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(res.x - bw / 2, res.y + res.radius * 0.55, bw, bh);
+    ctx.fillStyle = RESOURCE_LABELS[res.type].color;
+    ctx.fillRect(res.x - bw / 2, res.y + res.radius * 0.55, bw * ratio, bh);
+  }
+}
+
+function drawBuildingSpriteOnly(
+  ctx: CanvasRenderingContext2D,
+  kind: BuildingKind,
+  x: number,
+  y: number,
+  assets: Record<string, HTMLImageElement | null>,
+) {
+  const map: Record<
+    BuildingKind,
+    {key: string; w: number; h: number; anchorY: number}
+  > = {
+    bastion: {
+      key: 'bastion_principal',
+      w: getConfig('assetBastionWidth'),
+      h: getConfig('assetBastionHeight'),
+      anchorY: 0.68,
+    },
+    refugio: {
+      key: 'refugio_house',
+      w: getConfig('assetRefugioWidth'),
+      h: getConfig('assetRefugioHeight'),
+      anchorY: 0.68,
+    },
+    dojo: {
+      key: 'dojo_elemental',
+      w: getConfig('assetDojoWidth'),
+      h: getConfig('assetDojoHeight'),
+      anchorY: 0.65,
+    },
+    laboratorio: {
+      key: 'laboratorio_academico',
+      w: getConfig('assetLaboratorioWidth'),
+      h: getConfig('assetLaboratorioHeight'),
+      anchorY: 0.72,
+    },
+    torre: {
+      key: 'torre_energetica',
+      w: getConfig('assetTorreWidth'),
+      h: getConfig('assetTorreHeight'),
+      anchorY: 0.82,
+    },
+  };
+  const info = map[kind];
+  drawAsset(
+    ctx,
+    assets[info.key],
+    x - info.w / 2,
+    y - info.h * info.anchorY,
+    info.w,
+    info.h,
+    (fCtx) => {
+      fCtx.fillStyle = '#64748b';
+      fCtx.fillRect(x - info.w / 2, y - info.h / 2, info.w, info.h);
+    },
+  );
+}
+
+function drawBuildingEntity(
+  ctx: CanvasRenderingContext2D,
+  b: RTSBuilding,
+  assets: Record<string, HTMLImageElement | null>,
+  isSelected: boolean,
+  time: number,
+) {
+  // Base shadow
+  ctx.fillStyle = 'rgba(8, 12, 8, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(
+    b.x,
+    b.y + b.radius * 0.42,
+    Math.max(6, b.radius * 1.08),
+    Math.max(6, b.radius * 0.56),
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  // Faction base ring
+  ctx.strokeStyle =
+    b.faction === 'blue'
+      ? 'rgba(56, 189, 248, 0.7)'
+      : 'rgba(248, 113, 113, 0.85)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(
+    b.x,
+    b.y + b.radius * 0.35,
+    Math.max(6, b.radius * 1.04),
+    Math.max(6, b.radius * 0.58),
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.stroke();
+
+  // Selection ring
+  if (isSelected) {
+    const pulse = 1 + Math.sin(time * 6) * 0.04;
+    ctx.strokeStyle = THEME.selectionGreen;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.ellipse(
+      b.x,
+      b.y + b.radius * 0.35,
+      Math.max(6, b.radius * 1.18 * pulse),
+      Math.max(6, b.radius * 0.68 * pulse),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
+  ctx.save();
+  if (b.underConstruction) {
+    ctx.globalAlpha = 0.5 + b.buildProgress * 0.45;
+  }
+  drawBuildingSpriteOnly(ctx, b.kind, b.x, b.y, assets);
+  if (b.hitFlashTimer > 0) {
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(b.x - b.radius, b.y - b.radius * 1.5, b.radius * 2, b.radius * 2);
+  }
+  ctx.restore();
+
+  // Construction scaffolding lines
+  if (b.underConstruction) {
+    ctx.strokeStyle = '#d4a84f';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(
+      b.x - b.radius * 0.85,
+      b.y - b.radius * 0.85,
+      b.radius * 1.7,
+      b.radius * 1.25,
+    );
+    ctx.setLineDash([]);
+  }
+
+  // Fluttering Faction Pennant Flag on building
+  const flagX = b.x + b.radius * 0.62;
+  const flagY = b.y - b.radius * 0.92;
+  const wave = Math.sin(time * 5 + b.x * 0.05) * 3;
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(flagX, flagY + 26);
+  ctx.lineTo(flagX, flagY);
+  ctx.stroke();
+
+  ctx.fillStyle = b.faction === 'blue' ? THEME.blueFaction : THEME.redFaction;
+  ctx.beginPath();
+  ctx.moveTo(flagX, flagY);
+  ctx.lineTo(flagX + 18, flagY + 5 + wave);
+  ctx.lineTo(flagX, flagY + 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Health Bar (always shown when damaged, selected, or under construction)
+  if (b.hp < b.maxHp || isSelected || b.underConstruction) {
+    const bw = Math.max(54, b.radius * 1.35);
+    const bh = 7;
+    const bx = b.x - bw / 2;
+    const by = b.y - b.radius * 1.25;
+    const ratio = clamp(b.hp / b.maxHp, 0, 1);
+    ctx.fillStyle = 'rgba(10, 14, 12, 0.85)';
+    ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+    ctx.fillStyle =
+      b.underConstruction
+        ? THEME.gold
+        : b.faction === 'blue'
+          ? ratio > 0.35
+            ? '#4ade80'
+            : '#f59e0b'
+          : '#ef4444';
+    ctx.fillRect(bx, by, bw * ratio, bh);
+  }
+}
+
+function drawUnitEntity(
+  ctx: CanvasRenderingContext2D,
+  u: RTSUnit,
+  assets: Record<string, HTMLImageElement | null>,
+  spriteRenderers: Record<string, SpriteRenderer>,
+  isSelected: boolean,
+  time: number,
+) {
+  const spec = UNIT_SPECS[u.kind];
+  const scaleMult = u.evoStage === 2 ? 1.18 : u.evoStage === 1 ? 1.09 : 1.0;
+  const drawSize = Math.round(spec.spriteSize * scaleMult);
+  const bob = u.kind === 'terralith' && Math.hypot(u.vx, u.vy) > 5
+    ? Math.abs(Math.sin(u.bobPhase)) * 4
+    : 0;
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(6, 12, 6, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(
+    u.x,
+    u.y + 6,
+    Math.max(4, u.radius * 0.95),
+    Math.max(3, u.radius * 0.48),
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  // Faction ring under feet
+  ctx.strokeStyle =
+    u.faction === 'blue' ? THEME.blueFaction : THEME.redFaction;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.ellipse(
+    u.x,
+    u.y + 5,
+    Math.max(4, u.radius * 0.92),
+    Math.max(3, u.radius * 0.5),
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.stroke();
+
+  // Evolution golden aura for Major/Rex
+  if (u.evoStage > 0) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 4 + u.bobPhase);
+    ctx.strokeStyle =
+      u.evoStage === 2
+        ? `rgba(253, 224, 71, ${0.45 + pulse * 0.35})`
+        : `rgba(232, 185, 84, ${0.35 + pulse * 0.25})`;
+    ctx.lineWidth = u.evoStage === 2 ? 2.6 : 1.8;
+    ctx.beginPath();
+    ctx.ellipse(
+      u.x,
+      u.y + 5,
+      Math.max(4, u.radius * 1.16),
+      Math.max(3, u.radius * 0.62),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
+  // Green selection ring
+  if (isSelected) {
+    const pulse = 1 + Math.sin(time * 7) * 0.06;
+    ctx.strokeStyle = THEME.selectionGreen;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.ellipse(
+      u.x,
+      u.y + 5,
+      Math.max(4, u.radius * 1.24 * pulse),
+      Math.max(3, u.radius * 0.68 * pulse),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
+  // Draw sprite (dynamic horizontal flip when facing left — base assets face right)
+  const drawX = u.x - drawSize / 2;
+  const drawY = u.y - drawSize * 0.78 - bob;
+
+  ctx.save();
+  if (!u.facingRight) {
+    ctx.translate(drawX + drawSize / 2, drawY);
+    ctx.scale(-1, 1);
+    renderUnitSpriteGraphic(ctx, u, -drawSize / 2, 0, drawSize, assets, spriteRenderers);
+  } else {
+    renderUnitSpriteGraphic(ctx, u, drawX, drawY, drawSize, assets, spriteRenderers);
+  }
+  ctx.restore();
+
+  // Hit flash ring
+  if (u.hitFlashTimer > 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(u.x, u.y - 12, Math.max(4, u.radius * 0.9), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Worker carrying resource sack indicator
+  if (u.kind === 'bruto' && u.carryAmount > 0 && u.carryType) {
+    ctx.fillStyle = RESOURCE_LABELS[u.carryType].color;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(u.x + (u.facingRight ? 12 : -12), u.y - 16, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Geometric elemental badge (colorblind accessibility + instant readability)
+  drawElementBadge(ctx, u.x + u.radius * 0.85, u.y - drawSize * 0.56, u.element);
+
+  // Health bar (shown when damaged or selected)
+  if (u.hp < u.maxHp || isSelected) {
+    const bw = Math.max(32, u.radius * 1.9);
+    const bh = 5;
+    const bx = u.x - bw / 2;
+    const by = u.y - drawSize * 0.76 - 9;
+    const ratio = clamp(u.hp / u.maxHp, 0, 1);
+    ctx.fillStyle = 'rgba(10, 14, 12, 0.82)';
+    ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+    ctx.fillStyle =
+      u.faction === 'blue'
+        ? ratio > 0.4
+          ? '#4ade80'
+          : '#facc15'
+        : '#ef4444';
+    ctx.fillRect(bx, by, bw * ratio, bh);
+  }
+}
+
+function renderUnitSpriteGraphic(
+  ctx: CanvasRenderingContext2D,
+  u: RTSUnit,
+  x: number,
+  y: number,
+  size: number,
+  assets: Record<string, HTMLImageElement | null>,
+  spriteRenderers: Record<string, SpriteRenderer>,
+) {
+  if (u.kind === 'terralith') {
+    const w = getConfig('assetTerralithWidth');
+    const h = getConfig('assetTerralithHeight');
+    drawAsset(ctx, assets['terralith_siege'], x, y, w, h, (fCtx) => {
+      fCtx.fillStyle = THEME.siege;
+      fCtx.fillRect(x + 8, y + 8, w - 16, h - 16);
+    });
+    return;
+  }
+
+  const rendererKey =
+    u.evoStage === 2 &&
+    (u.kind === 'draconis' || u.kind === 'aquarius' || u.kind === 'botanicus')
+      ? `${u.kind}_rex`
+      : u.kind;
+  const renderer = spriteRenderers[rendererKey];
+  if (renderer) {
+    renderer.draw(ctx, u.animState, x, y, size, size, assets);
+  }
+}
+
+function drawElementBadge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  element: ElementType,
+) {
+  if (element === 'worker') return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = '#090d0a';
+  ctx.lineWidth = 1.5;
+
+  if (element === 'fire') {
+    ctx.fillStyle = THEME.fire;
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(5.5, 4.5);
+    ctx.lineTo(-5.5, 4.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (element === 'water') {
+    ctx.fillStyle = THEME.water;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (element === 'plant') {
+    ctx.fillStyle = THEME.plant;
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(5.5, 0);
+    ctx.lineTo(0, 6);
+    ctx.lineTo(-5.5, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (element === 'lightning') {
+    ctx.fillStyle = THEME.lightning;
+    ctx.beginPath();
+    ctx.moveTo(2, -6);
+    ctx.lineTo(-4, 1);
+    ctx.lineTo(0, 1);
+    ctx.lineTo(-2, 6);
+    ctx.lineTo(4, -1);
+    ctx.lineTo(0, -1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (element === 'siege') {
+    ctx.fillStyle = THEME.siege;
+    ctx.fillRect(-5, -5, 10, 10);
+    ctx.strokeRect(-5, -5, 10, 10);
+  }
+  ctx.restore();
+}
+
+function drawProjectile(ctx: CanvasRenderingContext2D, p: RTSWorld['projectiles'][number]) {
+  ctx.save();
+  if (p.element === 'lightning') {
+    // Jagged electric bolt
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    const dx = p.targetX - p.x;
+    const dy = p.targetY - p.y;
+    const d = Math.max(1, Math.hypot(dx, dy));
+    const tx = p.x - (dx / d) * 26;
+    const ty = p.y - (dy / d) * 26;
+    ctx.moveTo(tx, ty);
+    ctx.lineTo((tx + p.x) / 2 + (Math.random() - 0.5) * 10, (ty + p.y) / 2 + (Math.random() - 0.5) * 10);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.element === 'water') {
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(p.x - 1.5, p.y - 1.5, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.element === 'plant') {
+    const ang = Math.atan2(p.targetY - p.y, p.targetX - p.x);
+    ctx.translate(p.x, p.y);
+    ctx.rotate(ang);
+    ctx.fillStyle = '#4ade80';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 9, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#14532d';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else if (p.element === 'siege') {
+    // Arcing molten seismic boulder
+    const prog = clamp(1 - p.life / p.maxLife, 0, 1);
+    const arcLift = Math.sin(prog * Math.PI) * 34;
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - arcLift, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = '#fb923c';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawFogLayer(
+  ctx: CanvasRenderingContext2D,
+  world: RTSWorld,
+  fogCanvas: HTMLCanvasElement,
+  camX: number,
+  camY: number,
+  viewW: number,
+  viewH: number,
+) {
+  const fCtx = fogCanvas.getContext('2d');
+  if (!fCtx) return;
+  if (fogCanvas.width !== world.fogCols || fogCanvas.height !== world.fogRows) {
+    fogCanvas.width = world.fogCols;
+    fogCanvas.height = world.fogRows;
+  }
+
+  fCtx.clearRect(0, 0, world.fogCols, world.fogRows);
+  for (let gy = 0; gy < world.fogRows; gy++) {
+    const rowOff = gy * world.fogCols;
+    for (let gx = 0; gx < world.fogCols; gx++) {
+      const state = world.fogGrid[rowOff + gx];
+      if (state === 0) {
+        fCtx.fillStyle = 'rgba(8, 12, 10, 0.96)';
+        fCtx.fillRect(gx, gy, 1, 1);
+      } else if (state === 1) {
+        fCtx.fillStyle = 'rgba(10, 15, 13, 0.52)';
+        fCtx.fillRect(gx, gy, 1, 1);
+      }
+    }
+  }
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(fogCanvas, 0, 0, world.width, world.height);
+  ctx.restore();
+  void camX;
+  void camY;
+  void viewW;
+  void viewH;
+}
+
+export function renderMinimap(
+  ctx: CanvasRenderingContext2D,
+  world: RTSWorld,
+  viewW: number,
+  viewH: number,
+) {
+  const mw = ctx.canvas.width;
+  const mh = ctx.canvas.height;
+  const sx = mw / world.width;
+  const sy = mh / world.height;
+
+  ctx.fillStyle = '#2d4b23';
+  ctx.fillRect(0, 0, mw, mh);
+
+  // Road diagonal hint
+  ctx.strokeStyle = 'rgba(166, 135, 89, 0.45)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(370 * sx, (world.height - 370) * sy);
+  ctx.lineTo((world.width - 370) * sx, 370 * sy);
+  ctx.stroke();
+
+  // Resources
+  for (const r of world.resources) {
+    if (r.amount <= 0) continue;
+    if (getFogStateAt(world, r.x, r.y) === 0) continue;
+    ctx.fillStyle = RESOURCE_LABELS[r.type].color;
+    ctx.fillRect(r.x * sx - 1.5, r.y * sy - 1.5, 3, 3);
+  }
+
+  // Buildings
+  for (const b of world.buildings) {
+    if (b.faction === 'red' && getFogStateAt(world, b.x, b.y) === 0) continue;
+    ctx.fillStyle = b.faction === 'blue' ? '#38bdf8' : '#ef4444';
+    const sz = b.kind === 'bastion' ? 7 : 5;
+    ctx.fillRect(b.x * sx - sz / 2, b.y * sy - sz / 2, sz, sz);
+  }
+
+  // Units
+  for (const u of world.units) {
+    if (u.faction === 'red' && getFogStateAt(world, u.x, u.y) < 2) continue;
+    ctx.fillStyle = u.faction === 'blue' ? '#7dd3fc' : '#f87171';
+    ctx.fillRect(u.x * sx - 1.5, u.y * sy - 1.5, 3, 3);
+  }
+
+  // Fog on minimap
+  if (getConfig('fogOfWarEnabled')) {
+    const cw = mw / world.fogCols;
+    const ch = mh / world.fogRows;
+    for (let gy = 0; gy < world.fogRows; gy++) {
+      const off = gy * world.fogCols;
+      for (let gx = 0; gx < world.fogCols; gx++) {
+        const st = world.fogGrid[off + gx];
+        if (st === 0) {
+          ctx.fillStyle = 'rgba(5, 9, 7, 0.92)';
+          ctx.fillRect(gx * cw, gy * ch, cw + 0.5, ch + 0.5);
+        } else if (st === 1) {
+          ctx.fillStyle = 'rgba(5, 9, 7, 0.42)';
+          ctx.fillRect(gx * cw, gy * ch, cw + 0.5, ch + 0.5);
+        }
+      }
+    }
+  }
+
+  // Attack alert pings
+  for (const ping of world.alertPings) {
+    const pulse = (Math.sin(world.time * 12) + 1) * 0.5;
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ping.x * sx, ping.y * sy, 5 + pulse * 8, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Camera viewport rectangle
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(
+    world.camX * sx,
+    world.camY * sy,
+    viewW * sx,
+    viewH * sy,
+  );
+}
