@@ -1,0 +1,29 @@
+# Dependencias y compilaciones web
+node_modules/
+dist/
+*.local
+
+# Exportación original sin procesar
+raw_export/
+
+# Android / Gradle / Capacitor generados
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+android/capacitor-cordova-android-plugins/build/
+android/captures/
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+
+# Logs y archivos del sistema
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
