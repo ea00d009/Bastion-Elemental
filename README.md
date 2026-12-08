@@ -19,6 +19,17 @@
 > **Versión actual:** `v0.1.0-beta` (Beta 1)  
 > **Desarrollado por:** **EA00D009** (Fabricio Alvarez)
 
+## Descargar demo para Android (APK)
+
+<p align="center">
+  <a href="https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.1.0-beta.apk">
+    <img src="https://img.shields.io/badge/Descargar_APK_Demo-v0.1.0--beta_(19.8_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Descargar Bastión Elemental APK Beta 1" />
+  </a>
+</p>
+
+- **Descarga directa:** [Bastion-Elemental-v0.1.0-beta.apk](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.1.0-beta.apk) *(Android 6.0+ / API 23+, ~19.8 MB, 100% offline)*
+- **Instalación:** descargá el archivo `.apk` en tu celular, abrilo y habilitá **Instalar apps desconocidas** si Android lo solicita *(al ser una beta de prueba fuera de Google Play, seleccioná **Instalar de todas formas** si aparece el aviso de Play Protect)*.
+
 **Bastión Elemental** es un juego de estrategia en tiempo real (**RTS 2D en pixel-art**) para web y **Android**, donde recolectás cuatro recursos, construís tu aldea, evolucionás criaturas elementales a través de tres Eras y enfrentás a una IA rival autónoma hasta destruir el **Bastión Principal enemigo**.
 
 ---
@@ -100,6 +111,8 @@ bastion-elemental/
 │   └── assets/
 │       ├── audio/            # Música de fondo (bgm_battlefield.mp3)
 │       └── images/           # Spritesheets originales de criaturas, edificios y recursos
+├── releases/
+│   └── Bastion-Elemental-v0.1.0-beta.apk  # APK demo compilado listo para instalar en Android
 ├── src/
 │   ├── App.tsx               # Bucle principal, HUD, entrada y menús
 │   ├── rtsEngine.ts          # Simulación RTS, combate, IA enemiga, fog of war y render

@@ -15,6 +15,7 @@ android/app/src/main/assets/public/
 android/capacitor-cordova-android-plugins/build/
 android/captures/
 *.apk
+!releases/*.apk
 *.aab
 *.ap_
 *.jks
