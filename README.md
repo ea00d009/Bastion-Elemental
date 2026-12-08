@@ -1,5 +1,9 @@
 # Bastión Elemental
 
+<p align="center">
+  <img src="docs/images/captura-portada.jpg" alt="Bastión Elemental - Captura del juego" width="100%" />
+</p>
+
 > **Versión actual:** `v0.1.0-beta` (Beta 1)  
 > **Desarrollado por:** **EA00D009** (Fabricio Alvarez)
 
@@ -7,38 +11,46 @@
 
 ---
 
+## Galería de sprites
+
+### Criaturas y evoluciones
+
+| Unidad | Forma Base | Evolución Rex *(Era 3)* | Tipo / Rol | Ventaja y especialidad |
+| :---: | :---: | :---: | :---: | --- |
+| **Bruto** | <img src="docs/images/sprites/bruto.gif" alt="Bruto" width="84" /> | — | Obrero | Recolecta los 4 recursos y construye o repara edificios |
+| **Draconis** | <img src="docs/images/sprites/draconis.gif" alt="Draconis" width="84" /> | <img src="docs/images/sprites/draconis_rex.gif" alt="Draconis Rex" width="84" /> | Fuego *(Cuerpo a cuerpo)* | `+50%` daño contra **Planta** |
+| **Aquarius** | <img src="docs/images/sprites/aquarius.gif" alt="Aquarius" width="84" /> | <img src="docs/images/sprites/aquarius_rex.gif" alt="Aquarius Rex" width="84" /> | Agua *(Distancia)* | `+50%` daño contra **Fuego** |
+| **Botanicus** | <img src="docs/images/sprites/botanicus.gif" alt="Botanicus" width="84" /> | <img src="docs/images/sprites/botanicus_rex.gif" alt="Botanicus Rex" width="84" /> | Planta *(Tanque)* | `+50%` daño contra **Agua** |
+| **Sparklet** | <img src="docs/images/sprites/sparklet.gif" alt="Sparklet" width="84" /> | — | Rayo *(Explorador)* | Alta velocidad y gran visión para despejar la niebla de guerra |
+| **Terralith** | <img src="docs/images/sprites/terralith.png" alt="Terralith" width="84" /> | — | Asedio *(Era 3)* | Coloso blindado con `+150%` de daño contra edificios |
+
+### Edificios
+
+| <img src="docs/images/sprites/bastion_principal.png" alt="Bastión Principal" width="96" /> | <img src="docs/images/sprites/refugio_house.png" alt="Refugio" width="96" /> | <img src="docs/images/sprites/dojo_elemental.png" alt="Dojo Elemental" width="96" /> | <img src="docs/images/sprites/laboratorio_academico.png" alt="Laboratorio Académico" width="96" /> | <img src="docs/images/sprites/torre_energetica.png" alt="Torre Energética" width="96" /> |
+| :---: | :---: | :---: | :---: | :---: |
+| **Bastión Principal** | **Refugio** | **Dojo Elemental** | **Laboratorio Académico** | **Torre Energética** |
+| Centro de mando (1200 PV), entrena Brutos, cura aliados y avanza de Era | Aumenta el límite de población en `+5` | Entrena criaturas de combate y *Terralith* (Era 3) | *(Era 2)* Investiga mejoras y evoluciones **Major** / **Rex** | *(Era 2)* Defensa automática con rayos eléctricos |
+
+### Recursos del mapa
+
+| <img src="docs/images/sprites/berry_bush.png" alt="Bayas" width="84" /> | <img src="docs/images/sprites/exotic_tree.png" alt="Madera Exótica" width="84" /> | <img src="docs/images/sprites/stone_quarry.png" alt="Piedra" width="84" /> | <img src="docs/images/sprites/stardust_vein.png" alt="Polvo Estelar" width="84" /> |
+| :---: | :---: | :---: | :---: |
+| **Bayas** | **Madera Exótica** | **Piedra** | **Polvo Estelar** |
+| Alimento para entrenar obreros y criaturas | Base para levantar todos los edificios | Torres defensivas, Laboratorio y mejoras | Evoluciones, unidades avanzadas y saltos de Era |
+
+---
+
 ## Características principales (Features)
 
-### Estrategia y economía clásica
-- **4 recursos estratégicos:**
-  - **Bayas:** recolectadas de arbustos; necesarias para entrenar recolectores y criaturas.
-  - **Madera Exótica:** talada de árboles; base para construir edificios.
-  - **Piedra:** minada de canteras; requerida para estructuras defensivas, Laboratorio y mejoras.
-  - **Polvo Estelar:** extraído de vetas cristalinas; esencial para unidades avanzadas, mejoras, evoluciones y saltos de Era.
-- **5 edificios funcionales:**
-  - **Bastión Principal** (1200 PV): centro de mando, recepción de recursos, entrenamiento de *Brutos*, aura de curación aliada y avance de Era.
-  - **Refugio:** incrementa el límite de población en `+5`.
-  - **Dojo Elemental:** entrena criaturas de combate y, en Era 3, la unidad de asedio *Terralith*.
-  - **Laboratorio Académico** *(Era 2)*: investiga mejoras permanentes (`+20% ATQ`, `+20% DEF`, `+25% Recolección`) y desbloquea las evoluciones **Major** y **Rex**.
-  - **Torre Energética** *(Era 2)*: defensa automatizada con disparos eléctricos.
-
 ### Progresión por 3 Eras y evoluciones
-- **Era 1 — Pueblo Inicial:** recolección base, Refugios, Dojo y criaturas iniciales.
-- **Era 2 — Era de los Desafíos:** desbloquea Laboratorio Académico, Torres Energéticas y la evolución **Major** (`+35% PV`, `+30% ATQ`).
+- **Era 1 — Pueblo Inicial:** recolección base, Refugios, Dojo Elemental y criaturas iniciales.
+- **Era 2 — Era de los Desafíos:** desbloquea Laboratorio Académico, Torres Energéticas, mejoras permanentes (`+20% ATQ`, `+20% DEF`, `+25% Recolección`) y la evolución **Major** (`+35% PV`, `+30% ATQ`).
 - **Era 3 — Era del Gran Torneo:** desbloquea la evolución suprema **Rex** (`+75% PV`, `+65% ATQ`, sprites evolucionados) y la unidad de asedio **Terralith**.
-
-### Unidades y Triángulo Elemental (`+50%` de daño)
-- **Bruto** *(Obrero)*: recolecta recursos y construye/repara estructuras.
-- **Draconis → Major → Rex** *(Fuego — cuerpo a cuerpo)*: `+50%` daño contra **Planta**.
-- **Aquarius → Major → Rex** *(Agua — distancia)*: `+50%` daño contra **Fuego**.
-- **Botanicus → Major → Rex** *(Planta — tanque)*: `+50%` daño contra **Agua**.
-- **Sparklet** *(Rayo — explorador)*: gran velocidad y amplio rango de visión para despejar la niebla de guerra.
-- **Terralith** *(Asedio — Era 3)*: coloso blindado con `+150%` de daño contra edificios.
 
 ### Motor de juego, IA y experiencia móvil
 - **Niebla de guerra en 3 estados:** inexplorado, explorado fuera de visión y visión activa en tiempo real.
 - **IA rival autónoma (Facción Roja):** recolecta recursos, construye su propia base, avanza de Era y envía oleadas tácticas crecientes.
-- **Minimapa interactivo:** muestra terreno, niebla de guerra, unidades aliadas/enemigas, rectángulo de cámara y alertas de ataque.
+- **Minimapa interactivo:** muestra terreno, niebla de guerra, unidades aliadas/enemigas, rectángulo de cámara y alertas visuales/sonoras de ataque.
 - **Controles duales (Desktop + Táctil nativo):**
   - *PC:* clic izquierdo / caja de selección por arrastre, clic derecho contextual inteligente, cámara con `WASD` / flechas / bordes, pausa con `Espacio` y velocidad `1x / 2x` con `V`.
   - *Android / Táctil:* interacción directa sin pad virtual (toque contextual para mover/recolectar/atacar/construir, arrastre para mover cámara, botón de caja de selección táctil, orientación horizontal automática y pantalla completa inmersiva).
@@ -70,10 +82,12 @@ bastion-elemental/
 │       ├── AndroidManifest.xml
 │       ├── java/.../MainActivity.java   # Pantalla completa inmersiva y pantalla activa
 │       └── res/mipmap-*/                # Íconos de la aplicación
+├── docs/
+│   └── images/               # Captura de portada y galería de sprites para el README
 ├── public/
 │   └── assets/
 │       ├── audio/            # Música de fondo (bgm_battlefield.mp3)
-│       └── images/           # Spritesheets de criaturas, edificios y recursos
+│       └── images/           # Spritesheets originales de criaturas, edificios y recursos
 ├── src/
 │   ├── App.tsx               # Bucle principal, HUD, entrada y menús
 │   ├── rtsEngine.ts          # Simulación RTS, combate, IA enemiga, fog of war y render
