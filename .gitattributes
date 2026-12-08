@@ -1,0 +1,19 @@
+# Configuración de GitHub Linguist para mostrar todos los lenguajes del proyecto
+*.ts linguist-detectable=true
+*.tsx linguist-detectable=true
+*.js linguist-detectable=true
+*.html linguist-detectable=true
+*.css linguist-detectable=true
+*.ps1 linguist-detectable=true
+
+# Forzar detección de lenguajes de Android (Java, Gradle y XML)
+android/app/src/main/java/**/*.java linguist-vendored=false linguist-generated=false linguist-detectable=true
+android/**/*.gradle linguist-language=Gradle linguist-vendored=false linguist-generated=false linguist-detectable=true
+android/app/src/main/**/*.xml linguist-vendored=false linguist-generated=false linguist-detectable=true
+
+# Excluir wrappers generados y código heredado sin uso en producción
+android/gradlew linguist-generated=true
+android/gradlew.bat linguist-generated=true
+android/app/src/test/** linguist-generated=true
+android/app/src/androidTest/** linguist-generated=true
+src/utils/playground-fake.ts linguist-vendored=true

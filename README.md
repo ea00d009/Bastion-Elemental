@@ -4,6 +4,18 @@
   <img src="docs/images/captura-portada.jpg" alt="Bastión Elemental - Captura del juego" width="100%" />
 </p>
 
+<p align="center">
+  <img src="https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 18" />
+  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5" />
+  <img src="https://img.shields.io/badge/Vite-6-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite 6" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind CSS 3" />
+  <img src="https://img.shields.io/badge/HTML5_Canvas-2D-E34F26?style=for-the-badge&logo=html5&logoColor=white" alt="HTML5 Canvas 2D" />
+  <img src="https://img.shields.io/badge/Capacitor-7-119EFF?style=for-the-badge&logo=capacitor&logoColor=white" alt="Capacitor 7" />
+  <img src="https://img.shields.io/badge/Android-API_35-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Android API 35" />
+  <img src="https://img.shields.io/badge/Java-21-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21" />
+  <img src="https://img.shields.io/badge/Gradle-8.11-02303A?style=for-the-badge&logo=gradle&logoColor=white" alt="Gradle 8.11" />
+</p>
+
 > **Versión actual:** `v0.1.0-beta` (Beta 1)  
 > **Desarrollado por:** **EA00D009** (Fabricio Alvarez)
 
