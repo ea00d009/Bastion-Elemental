@@ -238,7 +238,7 @@ export const CONFIG = {
 
   // --- AUDIO ---
   defaultMusicVolume: {
-    value: 0.22,
+    value: 0.1,
     type: 'number',
     label: 'Default Music Volume',
     group: 'AUDIO',

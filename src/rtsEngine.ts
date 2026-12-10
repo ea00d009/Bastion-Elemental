@@ -45,15 +45,149 @@ import {
 } from './ShadowRenderer';
 import {renderDetailedTerrainCanvas} from './TerrainRenderer';
 import {
+  FloatingText,
   RTSBuilding,
   RTSUnit,
   RTSWorld,
   HudSnapshot,
+  Particle,
+  Projectile,
   ResourceNode,
   SelectionSummary,
 } from './rtsTypes';
 import {SpriteActionConfig, SpriteRenderer} from './SpriteRenderer';
 import {clamp, drawAsset, gameAudio} from './utils/helper';
+import {createWorldPools} from './systems/objectPools';
+import {ViewportCuller, perfTelemetry} from './systems/perfEngine';
+import {
+  HIT_STOP_PRESETS,
+  addScreenTrauma,
+  consumeHitStop,
+  createVfxState,
+  drawContactShadow,
+  emitElementalImpact,
+  emitProjectileTrail,
+  emitReactionVfx,
+  formatDamagePopup,
+  getUnitJuiceTransform,
+  renderBattlefieldAtmosphere,
+  renderProjectileWithTrail,
+  renderVfxLayer,
+  resetVfxState,
+  spawnLightningBolt,
+  spawnShockwaveRing,
+  triggerHitStop,
+  updateScreenShake,
+  updateVfx,
+} from './systems/vfxJuice';
+import {sfxEngine} from './systems/audioSfx';
+import {
+  REACTION_CATALOG,
+  applyElementalHit,
+  clearElementalStatuses,
+  createElementalStatusState,
+  getArmorShredMultiplier,
+  getPrimedElement,
+  isStunned,
+  removeEntityStatus,
+  tickElementalStatuses,
+} from './systems/elementalReactions';
+import {
+  createWaveEventState,
+  renderTelegraphs,
+  spawnTelegraph,
+  tickTelegraphs,
+  updateWaveEvents,
+} from './systems/waveEvents';
+import {
+  createMatchStats,
+  getTopReaction,
+  recordDamage,
+  recordEliteKill,
+  recordReaction,
+} from './systems/playerProfile';
+
+// ============================================================================
+// PERF ENGINE SCRATCH BUFFERS (ZERO PER-FRAME ALLOCATIONS)
+// ============================================================================
+
+const isParticleExpired = (p: Particle): boolean => p.life <= 0;
+const isFloatingTextExpired = (t: FloatingText): boolean => t.life <= 0;
+const isProjectileExpired = (p: Projectile): boolean => p.life <= 0;
+
+const battlefieldCuller = new ViewportCuller();
+const scratchAliveUnitIds = new Set<string>();
+const scratchSelectedUnitIds = new Set<string>();
+
+type RenderEntryKind = 0 | 1 | 2; // 0 = resource, 1 = building, 2 = unit
+interface RenderEntry {
+  y: number;
+  kind: RenderEntryKind;
+  resource: ResourceNode | null;
+  building: RTSBuilding | null;
+  unit: RTSUnit | null;
+  selected: boolean;
+  stunned: boolean;
+}
+
+const scratchDrawPool: RenderEntry[] = [];
+const scratchDrawList: RenderEntry[] = [];
+
+function compareRenderEntryY(a: RenderEntry, b: RenderEntry): number {
+  return a.y - b.y;
+}
+
+function acquireRenderEntry(index: number): RenderEntry {
+  let entry = scratchDrawPool[index];
+  if (!entry) {
+    entry = {
+      y: 0,
+      kind: 0,
+      resource: null,
+      building: null,
+      unit: null,
+      selected: false,
+      stunned: false,
+    };
+    scratchDrawPool[index] = entry;
+  }
+  return entry;
+}
+
+const fogGridVersionMap = new WeakMap<Uint8Array, number>();
+const fogCanvasCacheMap = new WeakMap<
+  HTMLCanvasElement,
+  {grid: Uint8Array; version: number; cols: number; rows: number}
+>();
+
+let activeParticleWorld: RTSWorld | null = null;
+const boundSpawnPooledParticle = (p: Particle): void => {
+  if (activeParticleWorld) {
+    spawnPooledParticle(activeParticleWorld, p);
+  }
+};
+
+function bindParticleSpawner(world: RTSWorld): (p: Particle) => void {
+  activeParticleWorld = world;
+  return boundSpawnPooledParticle;
+}
+
+/**
+ * Cleanly releases all pooled world entities (particles, projectiles, floating texts)
+ * and clears transient VFX/status buffers on match reset or teardown.
+ */
+export function releaseWorldResources(world: RTSWorld): void {
+  world.pools.releaseAll({
+    particles: world.particles,
+    projectiles: world.projectiles,
+    floatingTexts: world.floatingTexts,
+  });
+  resetVfxState(world.vfx);
+  clearElementalStatuses(world.elementalStatus);
+  if (activeParticleWorld === world) {
+    activeParticleWorld = null;
+  }
+}
 
 // ============================================================================
 // ASSETS MANIFEST & SPRITE RENDERERS
@@ -598,9 +732,9 @@ export function createInitialWorld(
     },
     ai: {
       thinkTimer: 1.5,
-      waveTimer: Math.max(22, 34 - (levelSpec.level - 1) * 2.5),
+      waveTimer: Math.max(30, 44 - (levelSpec.level - 1) * 2.5),
       waveCount: 0,
-      eraTimer: Math.max(70, 95 - (levelSpec.level - 1) * 6),
+      eraTimer: Math.max(85, 118 - (levelSpec.level - 1) * 6),
       defendTargetId: null,
     },
     selectedUnitIds: [],
@@ -622,6 +756,13 @@ export function createInitialWorld(
       color: THEME.gold,
       timer: 5.5,
     },
+    vfx: createVfxState(),
+    pools: createWorldPools(),
+    elementalStatus: createElementalStatusState(),
+    waveEvents: createWaveEventState(mapSeed),
+    matchStats: createMatchStats(),
+    activeWaveEvent: null,
+    recentReaction: null,
   };
 
   // --- BLUE BASE (Southwest) ---
@@ -845,6 +986,7 @@ export function updateFogOfWar(world: RTSWorld): void {
   const enabled = getConfig('fogOfWarEnabled');
   if (!enabled) {
     fogGrid.fill(2);
+    fogGridVersionMap.set(fogGrid, (fogGridVersionMap.get(fogGrid) ?? 0) + 1);
     return;
   }
 
@@ -888,6 +1030,7 @@ export function updateFogOfWar(world: RTSWorld): void {
       revealCircle(u.x, u.y, u.vision);
     }
   }
+  fogGridVersionMap.set(fogGrid, (fogGridVersionMap.get(fogGrid) ?? 0) + 1);
 }
 
 export function getFogStateAt(world: RTSWorld, wx: number, wy: number): number {
@@ -901,6 +1044,27 @@ export function getFogStateAt(world: RTSWorld, wx: number, wy: number): number {
 // PARTICLES, VFX & ALERTS
 // ============================================================================
 
+function spawnPooledParticle(world: RTSWorld, p: Particle): void {
+  world.pools.acquireParticle(
+    world.particles,
+    p.x,
+    p.y,
+    p.vx,
+    p.vy,
+    p.size,
+    p.color,
+    p.life,
+    p.gravity,
+  );
+}
+
+function spawnProjectile(
+  world: RTSWorld,
+  init: (proj: Projectile) => void,
+): Projectile | null {
+  return world.pools.acquireProjectile(world.projectiles, init);
+}
+
 function emitParticles(
   world: RTSWorld,
   x: number,
@@ -911,21 +1075,24 @@ function emitParticles(
   size = 5,
   life = 0.45,
 ) {
-  for (let i = 0; i < count; i++) {
-    if (world.particles.length > 260) break;
+  const effectiveCount = world.vfx.prefs.reduceParticles
+    ? Math.max(1, Math.round(count * 0.35))
+    : count;
+  for (let i = 0; i < effectiveCount; i++) {
     const ang = Math.random() * Math.PI * 2;
     const spd = speed * (0.35 + Math.random() * 0.8);
-    world.particles.push({
+    const created = world.pools.acquireParticle(
+      world.particles,
       x,
       y,
-      vx: Math.cos(ang) * spd,
-      vy: Math.sin(ang) * spd - 20,
-      size: size * (0.65 + Math.random() * 0.6),
+      Math.cos(ang) * spd,
+      Math.sin(ang) * spd - 20,
+      size * (0.65 + Math.random() * 0.6),
       color,
       life,
-      maxLife: life,
-      gravity: 90,
-    });
+      90,
+    );
+    if (!created) break;
   }
 }
 
@@ -936,17 +1103,20 @@ function addFloatingText(
   text: string,
   color: string,
   scale = 1,
+  life = 1.05,
 ) {
-  if (world.floatingTexts.length > 60) world.floatingTexts.shift();
-  world.floatingTexts.push({
+  if (world.floatingTexts.length >= 60) {
+    world.pools.floatingTexts.releaseAtSwapRemove(world.floatingTexts, 0);
+  }
+  world.pools.acquireFloatingText(
+    world.floatingTexts,
     x,
     y,
     text,
     color,
-    life: 1.05,
-    maxLife: 1.05,
+    life,
     scale,
-  });
+  );
 }
 
 function addGroundMarker(world: RTSWorld, x: number, y: number, color: string) {
@@ -1232,7 +1402,7 @@ export function advanceFactionEra(
 
   if (faction === 'blue') {
     world.score += nextEra * 180;
-    gameAudio.playLevelUpStinger();
+    sfxEngine.playEvolution();
     world.statusBanner = {
       text: `¡AVANCE A ERA ${spec.roman}: ${spec.name.toUpperCase()}! (${spec.unlockSummary})`,
       color: THEME.goldLight,
@@ -1329,9 +1499,9 @@ export function researchFactionUpgrade(
   if (faction === 'blue') {
     world.score += upgradeId.startsWith('evo') ? 350 : 200;
     if (upgradeId.startsWith('evo')) {
-      gameAudio.playLevelUpStinger();
+      sfxEngine.playEvolution();
     } else {
-      gameAudio.playPowerupChime();
+      sfxEngine.playUpgrade();
     }
     world.statusBanner = {
       text: `¡Investigación completada: ${spec.name}!`,
@@ -1521,6 +1691,320 @@ export function findResourceAt(
 // SIMULATION UPDATE LOOP
 // ============================================================================
 
+export function spawnEliteUnit(
+  world: RTSWorld,
+  faction: Faction,
+  kind: UnitKind,
+  x: number,
+  y: number,
+  assistOn = false,
+  championScale = 1.0,
+): RTSUnit {
+  const u = spawnUnit(world, faction, kind, x, y, assistOn);
+  const hpMult = 1.55 * championScale;
+  const atkMult = 1.28 * Math.sqrt(championScale);
+  u.isElite = true;
+  u.maxHp = Math.round(u.maxHp * hpMult);
+  u.hp = u.maxHp;
+  u.attack = Math.round(u.attack * atkMult);
+  u.defense = Math.round(u.defense + 4);
+  u.radius = Math.round(u.radius * 1.15);
+  u.eliteAbilityTimer = 3.2;
+  return u;
+}
+
+function handleUnitDeath(
+  world: RTSWorld,
+  unitId: string,
+  attackerFaction: Faction,
+): void {
+  const uIdx = world.units.findIndex((u) => u.id === unitId);
+  if (uIdx === -1) return;
+  const target = world.units[uIdx];
+  removeEntityStatus(world.elementalStatus, target.id);
+
+  const visible =
+    target.faction === 'blue' || getFogStateAt(world, target.x, target.y) >= 1;
+  const isHeroOrBoss = isHeroUnitKind(target.kind) || Boolean(target.isElite);
+
+  emitParticles(
+    world,
+    target.x,
+    target.y - 10,
+    isHeroOrBoss ? THEME.goldLight : '#f8fafc',
+    isHeroOrBoss ? 22 : 12,
+    isHeroOrBoss ? 145 : 110,
+    isHeroOrBoss ? 6 : 5,
+    isHeroOrBoss ? 0.62 : 0.48,
+  );
+
+  if (isHeroOrBoss) {
+    spawnShockwaveRing(
+      world.vfx,
+      target.x,
+      target.y - 8,
+      92,
+      target.faction === 'red' ? '#f43f5e' : '#38bdf8',
+      {duration: 0.48, lineWidth: 4.2},
+    );
+    if (visible) {
+      triggerHitStop(world.vfx, HIT_STOP_PRESETS.bossDeath, 3);
+      addScreenTrauma(world.vfx, 0.55);
+    }
+  }
+
+  if (visible) {
+    sfxEngine.playUnitDeath(isHeroOrBoss);
+  }
+
+  world.units.splice(uIdx, 1);
+  world.factions[attackerFaction].enemiesDefeated += 1;
+  if (attackerFaction === 'blue') {
+    if (target.isElite) {
+      recordEliteKill(world.matchStats);
+      world.score += 220;
+      addFloatingText(
+        world,
+        target.x,
+        target.y - 36,
+        '¡ÉLITE DERROTADO! +220',
+        THEME.goldLight,
+        1.2,
+        1.35,
+      );
+    } else {
+      world.score += 60;
+    }
+  }
+}
+
+/**
+ * Smooth progression factor [0.0 .. 1.25] driven by player Era (1..5) and
+ * population (5..60+). Keeps early Era 1 / small village noticeably gentler
+ * while smoothly ramping AI pressure, wave size, and special events as the
+ * player advances Eras or grows their village.
+ */
+export function getPlayerProgressPressure(world: RTSWorld): number {
+  const blueEra = world.factions.blue.era;
+  const bluePop = getFactionPop(world, 'blue').pop;
+  const eraNorm = clamp((blueEra - 1) / 4, 0, 1);
+  const popNorm = clamp((bluePop - 6) / 44, 0, 1.15);
+  return clamp(eraNorm * 0.58 + popNorm * 0.52, 0, 1.25);
+}
+
+function triggerWaveEventEffects(
+  world: RTSWorld,
+  assistOn: boolean,
+  dt: number,
+): void {
+  const blueEra = world.factions.blue.era;
+  const bluePop = getFactionPop(world, 'blue').pop;
+  const pressure = getPlayerProgressPressure(world);
+  const evRes = updateWaveEvents(
+    world.waveEvents,
+    world.time,
+    blueEra,
+    dt,
+    bluePop,
+  );
+
+  if (evRes.triggeredEvent && evRes.announcement) {
+    const ev = evRes.triggeredEvent;
+    world.activeWaveEvent = {
+      type: ev.type,
+      title: ev.title,
+      subtitle: evRes.announcement.text,
+      color: ev.color,
+      timer: ev.remaining,
+      maxTimer: ev.duration,
+    };
+    world.statusBanner = {
+      text: evRes.announcement.text,
+      color: ev.color,
+      timer: 5.0,
+    };
+
+    const isThreatEvent =
+      ev.type === 'campeon_abisal' ||
+      ev.type === 'asalto_elite' ||
+      ev.type === 'tormenta_eclipse';
+    sfxEngine.playWaveAlert(
+      ev.type === 'campeon_abisal' || ev.type === 'asalto_elite',
+    );
+    if (isThreatEvent) {
+      addScreenTrauma(world.vfx, 0.25);
+    }
+
+    const blueBastion = world.buildings.find(
+      (b) => b.faction === 'blue' && b.kind === 'bastion',
+    );
+    const redBastion = world.buildings.find(
+      (b) => b.faction === 'red' && b.kind === 'bastion',
+    );
+
+    if (ev.type === 'lluvia_polvo') {
+      const bonus = 75 + blueEra * 25;
+      world.factions.blue.resources.polvo += bonus;
+      if (blueBastion) {
+        spawnShockwaveRing(world.vfx, blueBastion.x, blueBastion.y, 130, '#fbbf24', {
+          duration: 0.65,
+          lineWidth: 4,
+        });
+        emitParticles(world, blueBastion.x, blueBastion.y - 24, '#fbbf24', 24, 120, 5, 0.85);
+        addFloatingText(
+          world,
+          blueBastion.x,
+          blueBastion.y - 68,
+          `+${bonus} POLVO ESTELAR!`,
+          '#fde047',
+          1.25,
+          1.5,
+        );
+      }
+    } else if (ev.type === 'asalto_elite' && redBastion) {
+      const kinds: UnitKind[] =
+        pressure < 0.25
+          ? ['imp_sombrio']
+          : pressure < 0.65
+            ? blueEra >= 3
+              ? ['caballero_eclipse', 'acechador_abismo']
+              : ['caballero_eclipse', 'imp_sombrio']
+            : ['caballero_eclipse', 'acechador_abismo', 'caballero_eclipse'];
+      const eliteScale = 0.85 + pressure * 0.28;
+      kinds.forEach((k, idx) => {
+        const elite = spawnEliteUnit(
+          world,
+          'red',
+          k,
+          redBastion.x - 130 - idx * 45,
+          redBastion.y + 110 + idx * 35,
+          assistOn,
+          eliteScale,
+        );
+        if (blueBastion) {
+          elite.order = 'attack';
+          elite.targetEntityId = blueBastion.id;
+          elite.targetX = blueBastion.x;
+          elite.targetY = blueBastion.y;
+        }
+      });
+    } else if (ev.type === 'campeon_abisal' && redBastion) {
+      const champScale = 1.05 + pressure * 0.35;
+      const champ = spawnEliteUnit(
+        world,
+        'red',
+        'caballero_eclipse',
+        redBastion.x - 140,
+        redBastion.y + 125,
+        assistOn,
+        champScale,
+      );
+      if (blueBastion) {
+        champ.order = 'attack';
+        champ.targetEntityId = blueBastion.id;
+        champ.targetX = blueBastion.x;
+        champ.targetY = blueBastion.y;
+      }
+    } else if (ev.type === 'tormenta_eclipse') {
+      spawnEclipseStormMeteor(world);
+    }
+  } else if (world.waveEvents.activeEvent) {
+    const active = world.waveEvents.activeEvent;
+    world.activeWaveEvent = {
+      type: active.type,
+      title: active.title,
+      subtitle: active.announcement,
+      color: active.color,
+      timer: Math.max(0, active.remaining),
+      maxTimer: active.duration,
+    };
+  } else {
+    world.activeWaveEvent = null;
+  }
+
+  if (
+    evRes.shouldSpawnHazardPulse &&
+    world.waveEvents.activeEvent?.type === 'tormenta_eclipse'
+  ) {
+    spawnEclipseStormMeteor(world);
+  }
+
+  // Resolve detonated telegraph zones
+  const detonated = tickTelegraphs(world.waveEvents, dt);
+  for (const zone of detonated) {
+    const elem: ElementType =
+      zone.kind === 'meteor'
+        ? 'fire'
+        : zone.kind === 'nova'
+          ? 'arcane'
+          : 'siege';
+    spawnShockwaveRing(world.vfx, zone.x, zone.y, zone.radius, zone.color, {
+      duration: 0.45,
+      lineWidth: 4.2,
+    });
+    emitElementalImpact(
+      world.vfx,
+      bindParticleSpawner(world),
+      zone.x,
+      zone.y,
+      elem,
+      1.7,
+    );
+    if (getFogStateAt(world, zone.x, zone.y) >= 1) {
+      addScreenTrauma(world.vfx, 0.38);
+      sfxEngine.playHit(elem, true);
+    }
+
+    const victimIds = world.units
+      .filter(
+        (u) =>
+          u.faction !== zone.faction &&
+          Math.hypot(u.x - zone.x, u.y - zone.y) <= zone.radius + u.radius * 0.5,
+      )
+      .map((u) => u.id);
+    for (const vid of victimIds) {
+      applyDamage(
+        world,
+        zone.faction,
+        elem,
+        zone.damage,
+        vid,
+        zone.kind === 'shockslam',
+        undefined,
+        undefined,
+        true,
+      );
+    }
+  }
+}
+
+function spawnEclipseStormMeteor(world: RTSWorld): void {
+  const blueUnits = world.units.filter(
+    (u) => u.faction === 'blue' && u.kind !== 'bruto',
+  );
+  const anchor =
+    blueUnits.length > 0
+      ? blueUnits[Math.floor(Math.random() * blueUnits.length)]
+      : world.buildings.find((b) => b.faction === 'blue' && b.kind === 'bastion');
+  if (!anchor) return;
+
+  const pressure = getPlayerProgressPressure(world);
+  const angle = Math.random() * Math.PI * 2;
+  const offset = 28 + Math.random() * 58;
+  const tx = clamp(anchor.x + Math.cos(angle) * offset, 90, world.width - 90);
+  const ty = clamp(anchor.y + Math.sin(angle) * offset, 90, world.height - 90);
+  spawnTelegraph(world.waveEvents, {
+    x: tx,
+    y: ty,
+    radius: 74,
+    kind: 'meteor',
+    damage: Math.round(28 + world.factions.blue.era * 8 + pressure * 24),
+    duration: clamp(1.7 - pressure * 0.2, 1.45, 1.7),
+    faction: 'red',
+    label: 'Meteorito',
+  });
+}
+
 export function updateWorld(
   world: RTSWorld,
   dt: number,
@@ -1529,26 +2013,59 @@ export function updateWorld(
 ): void {
   if (world.outcome !== 'none') return;
 
-  world.time += dt;
-  world.alertCooldown = Math.max(0, world.alertCooldown - dt);
+  // Always update exponential screen shake & VFX rings/bolts even during micro hit-stop
+  updateScreenShake(world.vfx, dt);
+  updateVfx(world.vfx, dt);
   world.screenShake = Math.max(0, world.screenShake - dt * 18);
 
+  const simDt = consumeHitStop(world.vfx, dt);
+  if (simDt <= 0) return;
+
+  world.time += simDt;
+  world.alertCooldown = Math.max(0, world.alertCooldown - simDt);
+
   if (world.statusBanner) {
-    world.statusBanner.timer -= dt;
+    world.statusBanner.timer -= simDt;
     if (world.statusBanner.timer <= 0) world.statusBanner = null;
   }
 
+  if (world.recentReaction) {
+    world.recentReaction.timer -= simDt;
+    if (world.recentReaction.timer <= 0) world.recentReaction = null;
+  }
+
+  // 0. Tick Elemental Reactions status effects (burn DoT, armor shred, stun, primes)
+  const burnTicks = tickElementalStatuses(world.elementalStatus, simDt);
+  for (const tick of burnTicks) {
+    const target = world.units.find((u) => u.id === tick.entityId);
+    if (!target) continue;
+    target.hp -= tick.damage;
+    if (tick.sourceFaction === 'blue') {
+      recordDamage(world.matchStats, 'fire', tick.damage);
+    }
+    if (Math.random() < simDt * 5) {
+      emitParticles(world, target.x, target.y - 12, THEME.fire, 2, 35, 3, 0.25);
+    }
+    if (target.hp <= 0) {
+      handleUnitDeath(world, target.id, tick.sourceFaction);
+    }
+  }
+  for (const u of world.units) {
+    u.primedElement = getPrimedElement(world.elementalStatus, u.id);
+  }
+
   // 1. Update buildings (training, bastion healing aura, tower attacks)
-  updateBuildings(world, dt, assistOn);
+  updateBuildings(world, simDt, assistOn);
 
   // 2. Update units (orders, gathering, building, combat, steering, animations)
-  updateUnits(world, dt, spriteRenderers, assistOn);
+  updateUnits(world, simDt, spriteRenderers, assistOn);
 
   // 3. Update projectiles
-  updateProjectiles(world, dt);
+  updateProjectiles(world, simDt);
 
-  // 4. Update AI rival faction
-  updateAI(world, dt, assistOn);
+  // 4. Update AI rival faction & special wave events / telegraphs
+  updateAI(world, simDt, assistOn);
+  triggerWaveEventEffects(world, assistOn, simDt);
 
   // 4b. Auto-respawn fallen companion Pets while their Hero is alive
   for (const faction of ['blue', 'red'] as Faction[]) {
@@ -1563,7 +2080,7 @@ export function updateWorld(
       if (fState.petRespawnTimer <= 0) {
         fState.petRespawnTimer = PET_RESPAWN_TIME;
       } else {
-        fState.petRespawnTimer -= dt;
+        fState.petRespawnTimer -= simDt;
         if (fState.petRespawnTimer <= 0) {
           fState.petRespawnTimer = 0;
           const newPet = spawnUnit(
@@ -1593,51 +2110,61 @@ export function updateWorld(
     }
   }
 
-  // 5. Update particles, floating texts, markers, pings, resource shake
-  for (let i = world.particles.length - 1; i >= 0; i--) {
+  // 5. Update pooled particles, floating texts, markers, pings, resource shake
+  for (let i = 0; i < world.particles.length; i++) {
     const p = world.particles[i];
-    p.life -= dt;
-    if (p.life <= 0) {
-      world.particles.splice(i, 1);
-      continue;
+    p.life -= simDt;
+    if (p.life > 0) {
+      p.x += p.vx * simDt;
+      p.y += p.vy * simDt;
+      if (p.gravity) p.vy += p.gravity * simDt;
     }
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    if (p.gravity) p.vy += p.gravity * dt;
   }
+  world.pools.particles.releaseWhere(world.particles, isParticleExpired);
 
-  for (let i = world.floatingTexts.length - 1; i >= 0; i--) {
+  for (let i = 0; i < world.floatingTexts.length; i++) {
     const t = world.floatingTexts[i];
-    t.life -= dt;
-    t.y -= 28 * dt;
-    if (t.life <= 0) world.floatingTexts.splice(i, 1);
+    t.life -= simDt;
+    t.y -= 28 * simDt;
   }
+  world.pools.floatingTexts.releaseWhere(world.floatingTexts, isFloatingTextExpired);
 
   for (let i = world.markers.length - 1; i >= 0; i--) {
-    world.markers[i].life -= dt;
+    world.markers[i].life -= simDt;
     if (world.markers[i].life <= 0) world.markers.splice(i, 1);
   }
 
   for (let i = world.alertPings.length - 1; i >= 0; i--) {
-    world.alertPings[i].life -= dt;
+    world.alertPings[i].life -= simDt;
     if (world.alertPings[i].life <= 0) world.alertPings.splice(i, 1);
   }
 
   for (const r of world.resources) {
-    if (r.shakeTimer > 0) r.shakeTimer = Math.max(0, r.shakeTimer - dt);
+    if (r.shakeTimer > 0) r.shakeTimer = Math.max(0, r.shakeTimer - simDt);
   }
 
   // 6. Periodic Fog of War refresh (every 0.14s for high performance)
-  world.fogDirtyTimer -= dt;
+  world.fogDirtyTimer -= simDt;
   if (world.fogDirtyTimer <= 0) {
     world.fogDirtyTimer = 0.14;
     updateFogOfWar(world);
   }
 
-  // 7. Prune selection of dead entities
+  // 7. Prune selection of dead entities in-place (zero per-frame array/Set allocations)
   if (world.selectedUnitIds.length > 0) {
-    const aliveSet = new Set(world.units.map((u) => u.id));
-    world.selectedUnitIds = world.selectedUnitIds.filter((id) => aliveSet.has(id));
+    scratchAliveUnitIds.clear();
+    for (let i = 0; i < world.units.length; i++) {
+      scratchAliveUnitIds.add(world.units[i].id);
+    }
+    let writeIdx = 0;
+    for (let i = 0; i < world.selectedUnitIds.length; i++) {
+      const id = world.selectedUnitIds[i];
+      if (scratchAliveUnitIds.has(id)) {
+        world.selectedUnitIds[writeIdx++] = id;
+      }
+    }
+    world.selectedUnitIds.length = writeIdx;
+    scratchAliveUnitIds.clear();
   }
   if (
     world.selectedBuildingId &&
@@ -1645,6 +2172,7 @@ export function updateWorld(
   ) {
     world.selectedBuildingId = null;
   }
+  activeParticleWorld = null;
 
   // 8. Check win / loss conditions
   const blueBastion = world.buildings.find(
@@ -1657,8 +2185,10 @@ export function updateWorld(
   if (!redBastion) {
     world.outcome = 'victory';
     world.score += 1500 + Math.max(0, Math.round(900 - world.time));
+    sfxEngine.playVictory();
   } else if (!blueBastion) {
     world.outcome = 'defeat';
+    sfxEngine.playDefeat();
   }
 }
 
@@ -1784,26 +2314,27 @@ function updateBuildings(world: RTSWorld, dt: number, assistOn: boolean) {
             ? 1.25
             : 1.0;
           const isInfernal = b.kind === 'torre_infernal';
-          world.projectiles.push({
-            id: nextId(world, 'p'),
-            faction: b.faction,
-            element: isInfernal ? 'fire' : 'lightning',
-            x: b.x,
-            y: b.y - (isInfernal ? 66 : 44),
-            startX: b.x,
-            startY: b.y - (isInfernal ? 66 : 44),
-            targetX: target.x,
-            targetY: target.y - 10,
-            targetId: target.id,
-            speed: isInfernal ? 390 : 580,
-            damage: Math.round(spec.attackDamage * towerDmgMult),
-            isSiege: false,
-            splashRadius: spec.splashRadius,
-            life: 1.2,
-            maxLife: 1.2,
+          const towerElem: ElementType = isInfernal ? 'fire' : 'lightning';
+          spawnProjectile(world, (proj) => {
+            proj.id = nextId(world, 'p');
+            proj.faction = b.faction;
+            proj.element = towerElem;
+            proj.x = b.x;
+            proj.y = b.y - (isInfernal ? 66 : 44);
+            proj.startX = b.x;
+            proj.startY = b.y - (isInfernal ? 66 : 44);
+            proj.targetX = target!.x;
+            proj.targetY = target!.y - 10;
+            proj.targetId = target!.id;
+            proj.speed = isInfernal ? 390 : 580;
+            proj.damage = Math.round(spec.attackDamage! * towerDmgMult);
+            proj.isSiege = false;
+            proj.splashRadius = spec.splashRadius;
+            proj.life = 1.2;
+            proj.maxLife = 1.2;
           });
           if (b.faction === 'blue' || getFogStateAt(world, b.x, b.y) === 2) {
-            gameAudio.playArcadeLaser();
+            sfxEngine.playElementalAttack(towerElem);
           }
         }
       }
@@ -1837,6 +2368,12 @@ function updateUnits(
     const baseSpeed = speedHeroNearby ? u.speed * 1.12 : u.speed;
     const effSpeed = u.slowTimer > 0 ? baseSpeed * 0.6 : baseSpeed;
     let desiredAction: 'idle' | 'move' | 'attack' = 'idle';
+
+    // Stunned units cannot move or attack until stun expires
+    const stunned = isStunned(world.elementalStatus, u.id);
+    if (stunned) {
+      continue;
+    }
 
     // Hero Healing Aura (Sylvan)
     if (UNIT_SPECS[u.kind].heroAura === 'heal') {
@@ -1877,23 +2414,23 @@ function updateUnits(
           const healAmt = Math.round(
             petSpec.healPower * (1 + u.evoStage * 0.28),
           );
-          world.projectiles.push({
-            id: nextId(world, 'p'),
-            faction: u.faction,
-            element: 'plant',
-            x: u.x,
-            y: u.y - 12,
-            startX: u.x,
-            startY: u.y - 12,
-            targetX: hero.x,
-            targetY: hero.y - 10,
-            targetId: hero.id,
-            speed: 420,
-            damage: healAmt,
-            isSiege: false,
-            isHeal: true,
-            life: 1.1,
-            maxLife: 1.1,
+          spawnProjectile(world, (proj) => {
+            proj.id = nextId(world, 'p');
+            proj.faction = u.faction;
+            proj.element = 'plant';
+            proj.x = u.x;
+            proj.y = u.y - 12;
+            proj.startX = u.x;
+            proj.startY = u.y - 12;
+            proj.targetX = hero.x;
+            proj.targetY = hero.y - 10;
+            proj.targetId = hero.id;
+            proj.speed = 420;
+            proj.damage = healAmt;
+            proj.isSiege = false;
+            proj.isHeal = true;
+            proj.life = 1.1;
+            proj.maxLife = 1.1;
           });
         } else if (distToHero > 240) {
           // Stay tethered near Hero when Hero moves far away
@@ -1943,23 +2480,23 @@ function updateUnits(
           const healAmt = Math.round(
             (spec.healPower ?? 20) * (1 + u.evoStage * 0.3),
           );
-          world.projectiles.push({
-            id: nextId(world, 'p'),
-            faction: u.faction,
-            element: 'plant',
-            x: u.x,
-            y: u.y - 16,
-            startX: u.x,
-            startY: u.y - 16,
-            targetX: wounded.x,
-            targetY: wounded.y - 10,
-            targetId: wounded.id,
-            speed: 410,
-            damage: healAmt,
-            isSiege: false,
-            isHeal: true,
-            life: 1.2,
-            maxLife: 1.2,
+          spawnProjectile(world, (proj) => {
+            proj.id = nextId(world, 'p');
+            proj.faction = u.faction;
+            proj.element = 'plant';
+            proj.x = u.x;
+            proj.y = u.y - 16;
+            proj.startX = u.x;
+            proj.startY = u.y - 16;
+            proj.targetX = wounded!.x;
+            proj.targetY = wounded!.y - 10;
+            proj.targetId = wounded!.id;
+            proj.speed = 410;
+            proj.damage = healAmt;
+            proj.isSiege = false;
+            proj.isHeal = true;
+            proj.life = 1.2;
+            proj.maxLife = 1.2;
           });
         }
       }
@@ -2121,7 +2658,7 @@ function updateUnits(
                   THEME.goldLight,
                   1.05,
                 );
-                gameAudio.playPowerupChime();
+                sfxEngine.playBuildComplete();
               }
             }
           }
@@ -2151,6 +2688,25 @@ function updateUnits(
         }
       } else {
         const dist = Math.hypot(tx - u.x, ty - u.y);
+        // Elite units cast telegraphed AoE abilities during combat (scaled gently with Era/pop)
+        if (u.isElite && dist <= 240) {
+          u.eliteAbilityTimer = (u.eliteAbilityTimer ?? 4.8) - dt;
+          if (u.eliteAbilityTimer <= 0) {
+            const pressure = getPlayerProgressPressure(world);
+            u.eliteAbilityTimer = clamp(7.8 - pressure * 2.2, 5.2, 7.8);
+            const spec = UNIT_SPECS[u.kind];
+            spawnTelegraph(world.waveEvents, {
+              x: tx,
+              y: ty,
+              radius: 74,
+              kind: spec.isRanged ? 'nova' : 'shockslam',
+              damage: Math.round(u.attack * (1.25 + pressure * 0.35)),
+              duration: clamp(1.6 - pressure * 0.18, 1.38, 1.6),
+              faction: u.faction,
+              label: spec.isRanged ? 'Nova Élite' : 'Onda Sísmica',
+            });
+          }
+        }
         const effRange = u.range + tRadius;
         if (dist > effRange) {
           u.vx = ((tx - u.x) / dist) * effSpeed;
@@ -2315,40 +2871,32 @@ function performUnitAttack(
       espectro_hielo: 450,
       acechador_abismo: 490,
     };
-    world.projectiles.push({
-      id: nextId(world, 'p'),
-      faction: attacker.faction,
-      element: attacker.element,
-      x: attacker.x,
-      y: attacker.y - 16,
-      startX: attacker.x,
-      startY: attacker.y - 16,
-      targetX: tx,
-      targetY: ty - 10,
-      targetId,
-      speed: speedMap[attacker.kind] ?? 430,
-      damage: effectiveAttack,
-      isSiege:
+    spawnProjectile(world, (proj) => {
+      proj.id = nextId(world, 'p');
+      proj.faction = attacker.faction;
+      proj.element = attacker.element;
+      proj.x = attacker.x;
+      proj.y = attacker.y - 16;
+      proj.startX = attacker.x;
+      proj.startY = attacker.y - 16;
+      proj.targetX = tx;
+      proj.targetY = ty - 10;
+      proj.targetId = targetId;
+      proj.speed = speedMap[attacker.kind] ?? 430;
+      proj.damage = effectiveAttack;
+      proj.isSiege =
         attacker.kind === 'terralith' ||
         attacker.kind === 'aetherion' ||
-        attacker.kind === 'korgath',
-      splashRadius: spec.splashRadius,
-      slowDuration: spec.slowDuration,
-      chainTargets: spec.chainTargets,
-      buildingMultiplier: spec.buildingMultiplier,
-      life: 1.5,
-      maxLife: 1.5,
+        attacker.kind === 'korgath';
+      proj.splashRadius = spec.splashRadius;
+      proj.slowDuration = spec.slowDuration;
+      proj.chainTargets = spec.chainTargets;
+      proj.buildingMultiplier = spec.buildingMultiplier;
+      proj.life = 1.5;
+      proj.maxLife = 1.5;
     });
     if (visible) {
-      if (
-        attacker.element === 'lightning' ||
-        attacker.element === 'water' ||
-        attacker.element === 'arcane'
-      ) {
-        gameAudio.playArcadeLaser();
-      } else {
-        gameAudio.playMeleePunch();
-      }
+      sfxEngine.playElementalAttack(attacker.element);
     }
   } else {
     // Immediate melee hit (also applies melee slowDuration e.g. Lobo Glacial)
@@ -2363,23 +2911,18 @@ function performUnitAttack(
       spec.buildingMultiplier,
     );
     if (visible) {
-      if (attacker.kind === 'draconis') {
-        gameAudio.playSwordClash();
-      } else {
-        gameAudio.playMeleePunch();
-      }
+      sfxEngine.playElementalAttack(attacker.element);
     }
   }
 }
 
 function updateProjectiles(world: RTSWorld, dt: number) {
-  for (let i = world.projectiles.length - 1; i >= 0; i--) {
+  const count = world.projectiles.length;
+  for (let i = 0; i < count; i++) {
     const p = world.projectiles[i];
+    if (p.life <= 0) continue;
     p.life -= dt;
-    if (p.life <= 0) {
-      world.projectiles.splice(i, 1);
-      continue;
-    }
+    if (p.life <= 0) continue;
 
     // Track target slightly for crisp hit feel
     const tUnit = world.units.find((u) => u.id === p.targetId);
@@ -2402,12 +2945,28 @@ function updateProjectiles(world: RTSWorld, dt: number) {
       if (p.isHeal) {
         if (tUnit && tUnit.faction === p.faction) {
           tUnit.hp = Math.min(tUnit.maxHp, tUnit.hp + p.damage);
-          emitParticles(world, tUnit.x, tUnit.y - 12, '#4ade80', 7, 65, 4, 0.45);
+          emitElementalImpact(
+            world.vfx,
+            bindParticleSpawner(world),
+            tUnit.x,
+            tUnit.y - 12,
+            'plant',
+            0.7,
+          );
           if (tUnit.faction === 'blue') {
-            addFloatingText(world, tUnit.x, tUnit.y - 28, `+${p.damage}`, '#86efac', 0.85);
+            const healPopup = formatDamagePopup(p.damage, 'plant', {isHeal: true});
+            addFloatingText(
+              world,
+              tUnit.x,
+              tUnit.y - 28,
+              healPopup.text,
+              healPopup.color,
+              healPopup.scale,
+              healPopup.maxLife,
+            );
           }
         }
-        world.projectiles.splice(i, 1);
+        p.life = 0;
         continue;
       }
 
@@ -2427,7 +2986,18 @@ function updateProjectiles(world: RTSWorld, dt: number) {
       // Area splash damage (Pyroclast, Torre Infernal, Aetherion)
       if (p.splashRadius && p.splashRadius > 0) {
         const splashColor = p.element === 'arcane' ? THEME.arcane : THEME.fire;
-        emitParticles(world, impactX, impactY, splashColor, 14, 140, 6, 0.5);
+        spawnShockwaveRing(world.vfx, impactX, impactY, p.splashRadius, splashColor, {
+          duration: 0.32,
+          lineWidth: 2.8,
+        });
+        emitElementalImpact(
+          world.vfx,
+          bindParticleSpawner(world),
+          impactX,
+          impactY,
+          p.element,
+          1.25,
+        );
         const splashTargets = world.units
           .filter(
             (u) =>
@@ -2451,7 +3021,7 @@ function updateProjectiles(world: RTSWorld, dt: number) {
 
       // Chain lightning jumps (Voltstriker)
       if (p.chainTargets && p.chainTargets > 0) {
-        const nearbyIds = world.units
+        const nearbyUnits = world.units
           .filter(
             (u) =>
               u.faction !== p.faction &&
@@ -2463,8 +3033,20 @@ function updateProjectiles(world: RTSWorld, dt: number) {
               Math.hypot(a.x - impactX, a.y - impactY) -
               Math.hypot(b.x - impactX, b.y - impactY),
           )
-          .slice(0, p.chainTargets)
-          .map((u) => u.id);
+          .slice(0, p.chainTargets);
+        let prevX = impactX;
+        let prevY = impactY;
+        const nearbyIds = nearbyUnits.map((u) => {
+          spawnLightningBolt(world.vfx, prevX, prevY, u.x, u.y - 10, {
+            color: '#fef9c3',
+            glowColor: THEME.lightning,
+            width: 2.4,
+            duration: 0.18,
+          });
+          prevX = u.x;
+          prevY = u.y - 10;
+          return u.id;
+        });
         for (const cid of nearbyIds) {
           applyDamage(
             world,
@@ -2477,12 +3059,26 @@ function updateProjectiles(world: RTSWorld, dt: number) {
         }
       }
 
-      world.projectiles.splice(i, 1);
+      p.life = 0;
     } else {
+      const vx = (dx / dist) * p.speed;
+      const vy = (dy / dist) * p.speed;
       p.x += (dx / dist) * step;
       p.y += (dy / dist) * step;
+      if (!p.isHeal && (p.faction === 'blue' || getFogStateAt(world, p.x, p.y) === 2)) {
+        emitProjectileTrail(
+          world.vfx,
+          bindParticleSpawner(world),
+          p.x,
+          p.y,
+          vx,
+          vy,
+          p.element,
+        );
+      }
     }
   }
+  world.pools.projectiles.releaseWhere(world.projectiles, isProjectileExpired);
 }
 
 function applyDamage(
@@ -2494,43 +3090,152 @@ function applyDamage(
   isSiege: boolean,
   slowDuration?: number,
   buildingMultiplier?: number,
+  fromReaction = false,
 ) {
-  const elemColorMap: Record<ElementType, string> = {
-    fire: THEME.fire,
-    water: THEME.water,
-    plant: THEME.plant,
-    lightning: THEME.lightning,
-    siege: THEME.siege,
-    arcane: THEME.arcane,
-    worker: THEME.worker,
-  };
-  const vfxColor = elemColorMap[attackerElement];
-
   const uIdx = world.units.findIndex((u) => u.id === targetId);
   if (uIdx !== -1) {
     const target = world.units[uIdx];
+    const tx = target.x;
+    const ty = target.y;
+    const targetVisible =
+      target.faction === 'blue' || getFogStateAt(world, tx, ty) === 2;
+
     const {mult, label} = getElementalMultiplier(
       attackerElement,
       target.element,
       false,
     );
-    const dmg = Math.max(2, Math.round(rawDamage * mult - target.defense * 0.45));
+    const shredMult = getArmorShredMultiplier(world.elementalStatus, target.id);
+    const isCrit =
+      !fromReaction &&
+      attackerElement !== 'worker' &&
+      (Math.random() < 0.12 || (mult > 1.0 && Math.random() < 0.2));
+    const critMult = isCrit ? 1.35 : 1.0;
+
+    const dmg = Math.max(
+      2,
+      Math.round((rawDamage * mult * shredMult - target.defense * 0.45) * critMult),
+    );
     target.hp -= dmg;
     target.hitFlashTimer = 0.14;
     if (slowDuration && slowDuration > 0) {
       target.slowTimer = Math.max(target.slowTimer, slowDuration);
     }
 
-    emitParticles(world, target.x, target.y - 12, vfxColor, 6, 85, 4, 0.35);
-    if (label && getFogStateAt(world, target.x, target.y) === 2) {
-      addFloatingText(world, target.x, target.y - 34, label, vfxColor, 1.05);
+    if (attackerFaction === 'blue') {
+      recordDamage(world.matchStats, attackerElement, dmg);
+    }
+
+    // Evaluate Elemental Reactions (priming + 6 tactical combos with ICD)
+    const reactionOutcome = !fromReaction
+      ? applyElementalHit(
+          world.elementalStatus,
+          target.id,
+          attackerElement,
+          dmg,
+          world.time,
+          attackerFaction,
+        )
+      : {triggered: null, primedApplied: false};
+
+    const triggered = reactionOutcome.triggered;
+    if (triggered) {
+      target.primedElement = null;
+      if (triggered.bonusDamage > 0) {
+        target.hp -= triggered.bonusDamage;
+        if (attackerFaction === 'blue') {
+          recordDamage(world.matchStats, attackerElement, triggered.bonusDamage);
+        }
+      }
+      if (triggered.slowSec > 0) {
+        target.slowTimer = Math.max(target.slowTimer, triggered.slowSec);
+      }
+      if (attackerFaction === 'blue') {
+        recordReaction(world.matchStats, triggered.reactionId);
+        world.score += 35;
+      }
+      world.recentReaction = {
+        id: triggered.reactionId,
+        name: triggered.label,
+        color: triggered.color,
+        timer: 3.4,
+        maxTimer: 3.4,
+      };
+      emitReactionVfx(
+        world.vfx,
+        bindParticleSpawner(world),
+        tx,
+        ty - 10,
+        triggered.reactionId,
+        triggered.color,
+        triggered.aoeRadius,
+      );
+      if (targetVisible || attackerFaction === 'blue') {
+        const popup = formatDamagePopup(
+          dmg + triggered.bonusDamage,
+          attackerElement,
+          {isCrit, reactionLabel: triggered.label},
+        );
+        addFloatingText(
+          world,
+          tx,
+          ty - 38,
+          popup.text,
+          triggered.color,
+          popup.scale,
+          popup.maxLife,
+        );
+        triggerHitStop(world.vfx, HIT_STOP_PRESETS.reaction, 2);
+        addScreenTrauma(world.vfx, 0.32);
+        sfxEngine.playReaction(triggered.reactionId);
+      }
+    } else {
+      target.primedElement = getPrimedElement(world.elementalStatus, target.id);
+      emitElementalImpact(
+        world.vfx,
+        bindParticleSpawner(world),
+        tx,
+        ty - 12,
+        attackerElement,
+        isCrit ? 1.35 : 0.85,
+      );
+      if (targetVisible) {
+        if (isCrit || label) {
+          const popup = formatDamagePopup(dmg, attackerElement, {isCrit});
+          addFloatingText(
+            world,
+            tx,
+            ty - 34,
+            label ? `${popup.text} ${label}` : popup.text,
+            popup.color,
+            popup.scale,
+            popup.maxLife,
+          );
+        } else if (attackerFaction === 'blue' || target.faction === 'blue') {
+          const popup = formatDamagePopup(dmg, attackerElement);
+          addFloatingText(
+            world,
+            tx + (Math.random() - 0.5) * 14,
+            ty - 26,
+            popup.text,
+            popup.color,
+            popup.scale * 0.9,
+            popup.maxLife,
+          );
+        }
+        if (isCrit) {
+          triggerHitStop(world.vfx, HIT_STOP_PRESETS.crit, 1);
+          addScreenTrauma(world.vfx, 0.16);
+        }
+        sfxEngine.playHit(attackerElement, isCrit);
+      }
     }
 
     if (target.faction === 'blue') {
-      triggerUnderAttackAlert(world, target.x, target.y);
+      triggerUnderAttackAlert(world, tx, ty);
     } else if (target.faction === 'red') {
       world.ai.defendTargetId =
-        findNearestHostile(world, 'red', target.x, target.y, 260)?.id ?? null;
+        findNearestHostile(world, 'red', tx, ty, 260)?.id ?? null;
     }
 
     // Bruto workers automatically fight back at close range when struck (unless ordered to move/build)
@@ -2542,8 +3247,8 @@ function applyDamage(
       const attackerNear = findNearestHostile(
         world,
         target.faction,
-        target.x,
-        target.y,
+        tx,
+        ty,
         175,
       );
       if (attackerNear) {
@@ -2553,11 +3258,103 @@ function applyDamage(
     }
 
     if (target.hp <= 0) {
-      emitParticles(world, target.x, target.y - 10, '#f8fafc', 12, 110, 5, 0.48);
-      world.units.splice(uIdx, 1);
-      world.factions[attackerFaction].enemiesDefeated += 1;
-      if (attackerFaction === 'blue') {
-        world.score += 60;
+      handleUnitDeath(world, target.id, attackerFaction);
+    }
+
+    // Apply secondary reaction AoE, lightning chains, and ally healing safely after primary resolution
+    if (triggered) {
+      if (triggered.chainCount > 0) {
+        const chainTargets = world.units
+          .filter(
+            (u) =>
+              u.faction !== attackerFaction &&
+              u.id !== targetId &&
+              Math.hypot(u.x - tx, u.y - ty) <= triggered.aoeRadius,
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty),
+          )
+          .slice(0, triggered.chainCount);
+        let px = tx;
+        let py = ty - 10;
+        const chainIds = chainTargets.map((u) => {
+          spawnLightningBolt(world.vfx, px, py, u.x, u.y - 10, {
+            color: '#e0f2fe',
+            glowColor: triggered.color,
+            width: 2.6,
+            duration: 0.22,
+          });
+          px = u.x;
+          py = u.y - 10;
+          return u.id;
+        });
+        for (const cid of chainIds) {
+          applyDamage(
+            world,
+            attackerFaction,
+            'lightning',
+            Math.max(8, Math.round(triggered.bonusDamage * 0.75)),
+            cid,
+            false,
+            triggered.slowSec > 0 ? triggered.slowSec : undefined,
+            undefined,
+            true,
+          );
+        }
+      } else if (
+        triggered.aoeRadius > 0 &&
+        triggered.bonusDamage > 0 &&
+        triggered.allyHeal === 0
+      ) {
+        const aoeIds = world.units
+          .filter(
+            (u) =>
+              u.faction !== attackerFaction &&
+              u.id !== targetId &&
+              Math.hypot(u.x - tx, u.y - ty) <= triggered.aoeRadius,
+          )
+          .map((u) => u.id);
+        for (const aid of aoeIds) {
+          applyDamage(
+            world,
+            attackerFaction,
+            attackerElement,
+            Math.max(6, Math.round(triggered.bonusDamage * 0.65)),
+            aid,
+            false,
+            triggered.slowSec > 0 ? triggered.slowSec : undefined,
+            undefined,
+            true,
+          );
+        }
+      }
+
+      if (triggered.allyHeal > 0) {
+        for (const ally of world.units) {
+          if (
+            ally.faction === attackerFaction &&
+            ally.hp < ally.maxHp &&
+            Math.hypot(ally.x - tx, ally.y - ty) <= triggered.aoeRadius
+          ) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + triggered.allyHeal);
+            emitParticles(world, ally.x, ally.y - 12, '#34d399', 4, 45, 4, 0.45);
+            if (ally.faction === 'blue') {
+              const healPop = formatDamagePopup(triggered.allyHeal, 'plant', {
+                isHeal: true,
+              });
+              addFloatingText(
+                world,
+                ally.x,
+                ally.y - 26,
+                healPop.text,
+                healPop.color,
+                healPop.scale,
+                healPop.maxLife,
+              );
+            }
+          }
+        }
       }
     }
     return;
@@ -2576,12 +3373,26 @@ function applyDamage(
     b.hp -= dmg;
     b.hitFlashTimer = 0.14;
 
-    emitParticles(world, b.x + (Math.random() - 0.5) * 30, b.y - 14, vfxColor, isSiege ? 14 : 6, isSiege ? 130 : 80, isSiege ? 6 : 4, 0.45);
+    if (attackerFaction === 'blue') {
+      recordDamage(world.matchStats, attackerElement, dmg);
+    }
+
+    emitElementalImpact(
+      world.vfx,
+      bindParticleSpawner(world),
+      b.x + (Math.random() - 0.5) * 30,
+      b.y - 14,
+      attackerElement,
+      isSiege ? 1.5 : 0.9,
+    );
     if (isSiege) {
       world.screenShake = Math.max(world.screenShake, 6);
+      addScreenTrauma(world.vfx, 0.34);
       if (getFogStateAt(world, b.x, b.y) >= 1) {
-        gameAudio.playChiptuneExplosion();
+        sfxEngine.playHit('siege', true);
       }
+    } else if (getFogStateAt(world, b.x, b.y) >= 1) {
+      sfxEngine.playHit(attackerElement, false);
     }
     if (label && getFogStateAt(world, b.x, b.y) >= 1) {
       addFloatingText(world, b.x, b.y - 52, label, THEME.goldLight, 1.15);
@@ -2597,8 +3408,14 @@ function applyDamage(
     if (b.hp <= 0) {
       emitParticles(world, b.x, b.y - 10, '#fb923c', 28, 165, 7, 0.85);
       emitParticles(world, b.x, b.y - 10, '#fef08a', 16, 130, 5, 0.65);
+      spawnShockwaveRing(world.vfx, b.x, b.y - 8, 120, '#fb923c', {
+        duration: 0.55,
+        lineWidth: 4.5,
+      });
       world.screenShake = Math.max(world.screenShake, 11);
-      gameAudio.playChiptuneExplosion();
+      addScreenTrauma(world.vfx, 0.65);
+      triggerHitStop(world.vfx, HIT_STOP_PRESETS.bossDeath, 3);
+      sfxEngine.playUnitDeath(true);
       world.buildings.splice(bIdx, 1);
       world.factions[attackerFaction].buildingsDestroyed += 1;
       if (attackerFaction === 'blue') {
@@ -2615,10 +3432,16 @@ function applyDamage(
 function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
   const ai = world.ai;
   const red = world.factions.red;
+  const blue = world.factions.blue;
   const levelSpec = getLevelSpec(world.level);
-  const aggression =
+  const pressure = getPlayerProgressPressure(world);
+  const baseAggression =
     getConfig('aiAggression') * levelSpec.aiAggression * (assistOn ? 0.8 : 1.0);
-  const trickle = aggression * levelSpec.aiResourceTrickleMult;
+  // Gentler in Era 1 / low pop (~0.58x), ramping smoothly to ~1.35x in Era 5 / large army
+  const progressMult = 0.58 + pressure * 0.62;
+  const aggression = baseAggression * progressMult;
+  const trickleScale = 0.52 + pressure * 0.68;
+  const trickle = baseAggression * levelSpec.aiResourceTrickleMult * trickleScale;
   const redBastion = world.buildings.find(
     (b) => b.faction === 'red' && b.kind === 'bastion',
   );
@@ -2635,7 +3458,8 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
   ai.eraTimer -= dt * aggression;
 
   if (ai.thinkTimer <= 0) {
-    ai.thinkTimer = 2.6;
+    // Slower AI cadence in Era 1 / small village (4.2s), tightening to 2.0s as player expands
+    ai.thinkTimer = clamp(4.2 - pressure * 2.0, 2.0, 4.2);
 
     // 1. Keep workers busy
     const redWorkers = world.units.filter(
@@ -2648,13 +3472,14 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     });
 
-    // 2. Train up to 6 workers (and revive Enemy Boss Hero if fallen)
+    // 2. Train workers progressively (4 in early game -> 6 in mid/late) & revive Boss Hero
+    const maxWorkers = pressure < 0.2 ? 4 : pressure < 0.5 ? 5 : 6;
     const redHeroAlive = world.units.some(
       (u) => u.faction === 'red' && isHeroUnitKind(u.kind),
     );
     if (!redHeroAlive && redBastion.queue.length === 0) {
       reviveFactionHero(world, 'red');
-    } else if (redWorkers.length < 6 && redBastion.queue.length === 0) {
+    } else if (redWorkers.length < maxWorkers && redBastion.queue.length === 0) {
       queueUnitTraining(world, 'red', redBastion.id, 'bruto');
     }
 
@@ -2727,10 +3552,13 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       tryBuildNearBase('obelisco', -115, 315);
     }
 
-    // 4. Advance Era (I -> V) & research upgrades
-    if (ai.eraTimer <= 0 && red.era < 5) {
+    // 4. Advance Era (I -> V) & research upgrades (avoid rushing far ahead of Era 1 / small village)
+    const canAdvanceEra =
+      red.era < 5 &&
+      (red.era <= blue.era || pressure >= 0.35 || world.time >= 240);
+    if (ai.eraTimer <= 0 && canAdvanceEra) {
       if (advanceFactionEra(world, 'red')) {
-        ai.eraTimer = Math.max(85, 120 - world.level * 6);
+        ai.eraTimer = Math.max(80, 128 - world.level * 6 - pressure * 24);
       }
     }
     if (redLab && !redLab.underConstruction) {
@@ -2753,8 +3581,13 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     }
 
-    // 5. Train differentiated Legión del Eclipse army at Dojo & Santuario
-    if (redDojo && !redDojo.underConstruction && redDojo.queue.length < 2) {
+    // 5. Train differentiated Legión del Eclipse army at Dojo & Santuario (slower queue in early game)
+    const maxTrainQueue = pressure < 0.25 ? 1 : 2;
+    if (
+      redDojo &&
+      !redDojo.underConstruction &&
+      redDojo.queue.length < maxTrainQueue
+    ) {
       const pool: UnitKind[] =
         red.era >= 3
           ? [
@@ -2780,7 +3613,7 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     if (
       redSantuario &&
       !redSantuario.underConstruction &&
-      redSantuario.queue.length < 2
+      redSantuario.queue.length < maxTrainQueue
     ) {
       const arcanePool: UnitKind[] =
         red.era >= 5
@@ -2822,7 +3655,7 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     }
   }
 
-  // Launch tactical attack waves toward Blue Bastion
+  // Launch tactical attack waves toward Blue Bastion (gentler early, scaling with Era & population)
   if (ai.waveTimer <= 0) {
     const redFighters = world.units.filter(
       (u) => u.faction === 'red' && u.kind !== 'bruto' && u.order !== 'attack',
@@ -2830,18 +3663,34 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     const blueBastion = world.buildings.find(
       (b) => b.faction === 'blue' && b.kind === 'bastion',
     );
-    const minWaveSize = Math.min(9, 2 + ai.waveCount + Math.floor((world.level - 1) / 2));
+    const minWaveSize =
+      pressure < 0.2
+        ? 2
+        : Math.min(
+            8,
+            2 +
+              Math.floor(ai.waveCount * 0.7) +
+              Math.floor(pressure * 4) +
+              Math.floor((world.level - 1) / 2),
+          );
+    const maxWaveSquad = Math.max(
+      minWaveSize,
+      Math.round(
+        2 + pressure * 9 + Math.min(4, ai.waveCount) + (world.level - 1),
+      ),
+    );
     if (blueBastion && redFighters.length >= minWaveSize) {
       ai.waveCount += 1;
-      ai.waveTimer = Math.max(22, 42 - ai.waveCount * 2.5);
-      for (const u of redFighters) {
+      ai.waveTimer = Math.max(22, 52 - pressure * 16 - ai.waveCount * 2.0);
+      const squad = redFighters.slice(0, maxWaveSquad);
+      for (const u of squad) {
         u.order = 'attack';
         u.targetEntityId = blueBastion.id;
         u.targetX = blueBastion.x;
         u.targetY = blueBastion.y;
       }
     } else {
-      ai.waveTimer = 8;
+      ai.waveTimer = pressure < 0.2 ? 12 : 8;
     }
   }
 }
@@ -2946,6 +3795,16 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
     }
   }
 
+  const topReact = getTopReaction(world.matchStats);
+  const topReactionInfo = topReact
+    ? {
+        id: topReact.id,
+        name: REACTION_CATALOG[topReact.id].name,
+        count: topReact.count,
+        color: REACTION_CATALOG[topReact.id].color,
+      }
+    : null;
+
   return {
     level: world.level,
     levelName: world.levelName,
@@ -2982,6 +3841,14 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
       eraReached: blue.era,
       time: world.time,
     },
+    activeWaveEvent: world.activeWaveEvent ? {...world.activeWaveEvent} : null,
+    recentReaction: world.recentReaction ? {...world.recentReaction} : null,
+    matchStats: {
+      damageByElement: {...world.matchStats.damageByElement},
+      reactionsTriggered: world.matchStats.reactionsTriggered,
+      elitesDefeated: world.matchStats.elitesDefeated,
+      topReaction: topReactionInfo,
+    },
   };
 }
 
@@ -3004,16 +3871,25 @@ export function renderBattlefield(
   ctx.clearRect(0, 0, viewW, viewH);
   ctx.imageSmoothingEnabled = false;
 
-  const shakeX =
-    world.screenShake > 0.1
-      ? (Math.random() - 0.5) * world.screenShake * 1.4
-      : 0;
-  const shakeY =
-    world.screenShake > 0.1
-      ? (Math.random() - 0.5) * world.screenShake * 1.4
-      : 0;
+  const shakeX = world.vfx.prefs.reduceMotion ? 0 : world.vfx.shakeOffsetX;
+  const shakeY = world.vfx.prefs.reduceMotion ? 0 : world.vfx.shakeOffsetY;
   const camX = Math.round(world.camX + shakeX);
   const camY = Math.round(world.camY + shakeY);
+
+  battlefieldCuller.update(camX, camY, viewW, viewH);
+
+  // Seamless biome ground backdrop when screen shake peeks past map boundaries
+  if (
+    !terrainCanvas ||
+    camX < 0 ||
+    camY < 0 ||
+    camX + viewW > world.width ||
+    camY + viewH > world.height
+  ) {
+    const palette = BIOME_PALETTES[world.biome] ?? BIOME_PALETTES.meadow;
+    ctx.fillStyle = palette.grassShade ?? THEME.grassBase;
+    ctx.fillRect(0, 0, viewW, viewH);
+  }
 
   ctx.save();
   ctx.translate(-camX, -camY);
@@ -3022,19 +3898,24 @@ export function renderBattlefield(
   if (terrainCanvas) {
     const sx = clamp(camX, 0, Math.max(0, world.width - 1));
     const sy = clamp(camY, 0, Math.max(0, world.height - 1));
-    const sw = Math.min(viewW + 4, world.width - sx);
-    const sh = Math.min(viewH + 4, world.height - sy);
+    const right = Math.min(world.width, camX + viewW + 4);
+    const bottom = Math.min(world.height, camY + viewH + 4);
+    const sw = right - sx;
+    const sh = bottom - sy;
     if (sw > 0 && sh > 0) {
       ctx.drawImage(terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
     }
-  } else {
-    ctx.fillStyle = THEME.grassBase;
-    ctx.fillRect(camX, camY, viewW, viewH);
   }
 
-  // 2. Bastion healing aura ring (subtle emerald pulse)
-  for (const b of world.buildings) {
-    if (b.kind === 'bastion' && !b.underConstruction && b.faction === 'blue') {
+  // 2. Bastion healing aura ring (subtle emerald pulse, viewport-culled)
+  for (let i = 0; i < world.buildings.length; i++) {
+    const b = world.buildings[i];
+    if (
+      b.kind === 'bastion' &&
+      !b.underConstruction &&
+      b.faction === 'blue' &&
+      battlefieldCuller.isInView(b.x, b.y, BASTION_HEAL_RADIUS + 16)
+    ) {
       const pulse = 0.5 + 0.5 * Math.sin(world.time * 2.5);
       ctx.save();
       ctx.strokeStyle = `rgba(74, 222, 128, ${0.14 + pulse * 0.1})`;
@@ -3047,8 +3928,10 @@ export function renderBattlefield(
     }
   }
 
-  // 3. Ground order markers
-  for (const m of world.markers) {
+  // 3. Ground order markers (viewport-culled)
+  for (let i = 0; i < world.markers.length; i++) {
+    const m = world.markers[i];
+    if (!battlefieldCuller.isInView(m.x, m.y, 48)) continue;
     const t = 1 - m.life / m.maxLife;
     const r = Math.max(2, 8 + t * 24);
     ctx.save();
@@ -3061,83 +3944,124 @@ export function renderBattlefield(
     ctx.restore();
   }
 
-  // 4. Depth-sorted entities (Resources, Buildings, Units) by Y coordinate
-  type DrawItem = {y: number; draw: () => void};
-  const drawList: DrawItem[] = [];
+  // 3b. Telegraphed AoE danger zones (ground warning circles + countdown ring)
+  if (world.waveEvents.telegraphs.length > 0) {
+    ctx.save();
+    ctx.translate(camX, camY);
+    renderTelegraphs(ctx, world.waveEvents, camX, camY, viewW, viewH);
+    ctx.restore();
+  }
 
-  const inView = (x: number, y: number, pad = 160) =>
-    x >= camX - pad &&
-    x <= camX + viewW + pad &&
-    y >= camY - pad &&
-    y <= camY + viewH + pad;
+  // 4. Depth-sorted entities (Resources, Buildings, Units) via zero-alloc scratch list
+  scratchDrawList.length = 0;
+  let drawCount = 0;
+
+  scratchSelectedUnitIds.clear();
+  for (let i = 0; i < world.selectedUnitIds.length; i++) {
+    scratchSelectedUnitIds.add(world.selectedUnitIds[i]);
+  }
 
   // Resources
-  for (const res of world.resources) {
-    if (res.amount <= 0 || !inView(res.x, res.y, 120)) continue;
+  for (let i = 0; i < world.resources.length; i++) {
+    const res = world.resources[i];
+    if (res.amount <= 0) continue;
+    if (!battlefieldCuller.testAndTrack(res.x, res.y, 120)) continue;
     if (getFogStateAt(world, res.x, res.y) === 0) continue;
-    drawList.push({
-      y: res.y,
-      draw: () => drawResourceNode(ctx, res, assets),
-    });
+    const entry = acquireRenderEntry(drawCount++);
+    entry.y = res.y;
+    entry.kind = 0;
+    entry.resource = res;
+    entry.building = null;
+    entry.unit = null;
+    scratchDrawList.push(entry);
   }
 
   // Buildings
-  for (const b of world.buildings) {
-    if (!inView(b.x, b.y, 180)) continue;
+  for (let i = 0; i < world.buildings.length; i++) {
+    const b = world.buildings[i];
+    if (!battlefieldCuller.testAndTrack(b.x, b.y, 180)) continue;
     const fog = getFogStateAt(world, b.x, b.y);
     if (b.faction === 'red' && fog === 0) continue;
-    drawList.push({
-      y: b.y,
-      draw: () =>
-        drawBuildingEntity(
-          ctx,
-          b,
-          assets,
-          world.selectedBuildingId === b.id,
-          world.time,
-        ),
-    });
+    const entry = acquireRenderEntry(drawCount++);
+    entry.y = b.y;
+    entry.kind = 1;
+    entry.resource = null;
+    entry.building = b;
+    entry.unit = null;
+    entry.selected = world.selectedBuildingId === b.id;
+    scratchDrawList.push(entry);
   }
 
   // Units
-  for (const u of world.units) {
-    if (!inView(u.x, u.y, 120)) continue;
+  for (let i = 0; i < world.units.length; i++) {
+    const u = world.units[i];
+    if (!battlefieldCuller.testAndTrack(u.x, u.y, 120)) continue;
     if (u.faction === 'red' && getFogStateAt(world, u.x, u.y) < 2) continue;
-    drawList.push({
-      y: u.y,
-      draw: () =>
-        drawUnitEntity(
-          ctx,
-          u,
-          assets,
-          spriteRenderers,
-          world.selectedUnitIds.includes(u.id),
-          world.time,
-        ),
-    });
+    const entry = acquireRenderEntry(drawCount++);
+    entry.y = u.y;
+    entry.kind = 2;
+    entry.resource = null;
+    entry.building = null;
+    entry.unit = u;
+    entry.selected = scratchSelectedUnitIds.has(u.id);
+    entry.stunned = isStunned(world.elementalStatus, u.id);
+    scratchDrawList.push(entry);
   }
 
-  drawList.sort((a, b) => a.y - b.y);
-  for (const item of drawList) {
-    item.draw();
+  scratchDrawList.sort(compareRenderEntryY);
+  const reduceMotion = world.vfx.prefs.reduceMotion;
+  for (let i = 0; i < drawCount; i++) {
+    const entry = scratchDrawList[i];
+    if (entry.kind === 0 && entry.resource) {
+      drawResourceNode(ctx, entry.resource, assets);
+    } else if (entry.kind === 1 && entry.building) {
+      drawBuildingEntity(ctx, entry.building, assets, entry.selected, world.time);
+    } else if (entry.kind === 2 && entry.unit) {
+      drawUnitEntity(
+        ctx,
+        entry.unit,
+        assets,
+        spriteRenderers,
+        entry.selected,
+        world.time,
+        reduceMotion,
+        entry.stunned,
+      );
+    }
+    // Clear references so dead entities are never retained in scratch pool
+    entry.resource = null;
+    entry.building = null;
+    entry.unit = null;
   }
+  scratchDrawList.length = 0;
+  scratchSelectedUnitIds.clear();
 
-  // 5. Projectiles
-  for (const p of world.projectiles) {
-    if (!inView(p.x, p.y, 100)) continue;
+  // 5. Projectiles (with directional elemental trails, viewport-culled)
+  for (let i = 0; i < world.projectiles.length; i++) {
+    const p = world.projectiles[i];
+    if (!battlefieldCuller.testAndTrack(p.x, p.y, 100)) continue;
     if (p.faction === 'red' && getFogStateAt(world, p.x, p.y) < 2) continue;
-    drawProjectile(ctx, p);
+    renderProjectileWithTrail(ctx, p);
   }
 
-  // 6. Particles
-  for (const pt of world.particles) {
-    if (!inView(pt.x, pt.y, 60)) continue;
+  // 6. Particles (single batched ctx.save/restore) & Elemental VFX Layer
+  if (world.particles.length > 0) {
     ctx.save();
-    ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
-    ctx.fillStyle = pt.color;
-    ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+    let lastColor = '';
+    for (let i = 0; i < world.particles.length; i++) {
+      const pt = world.particles[i];
+      if (!battlefieldCuller.testAndTrack(pt.x, pt.y, 60)) continue;
+      ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+      if (pt.color !== lastColor) {
+        ctx.fillStyle = pt.color;
+        lastColor = pt.color;
+      }
+      const half = pt.size * 0.5;
+      ctx.fillRect(pt.x - half, pt.y - half, pt.size, pt.size);
+    }
     ctx.restore();
   }
+  renderVfxLayer(ctx, world.vfx, camX, camY, viewW, viewH);
 
   // 7. Fog of War overlay
   if (getConfig('fogOfWarEnabled') && fogCanvas) {
@@ -3185,23 +4109,41 @@ export function renderBattlefield(
     ctx.restore();
   }
 
-  // 9. Floating combat/resource texts
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (const ft of world.floatingTexts) {
-    if (!inView(ft.x, ft.y, 120)) continue;
-    ctx.globalAlpha = clamp(ft.life / ft.maxLife, 0, 1);
-    ctx.font = `bold ${Math.round(13 * ft.scale)}px "Chakra Petch", monospace`;
+  // 9. Floating combat/resource texts (viewport-culled, cached font size)
+  if (world.floatingTexts.length > 0) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#090d0a';
-    ctx.strokeText(ft.text, ft.x, ft.y);
-    ctx.fillStyle = ft.color;
-    ctx.fillText(ft.text, ft.x, ft.y);
+    let lastFontPx = -1;
+    for (let i = 0; i < world.floatingTexts.length; i++) {
+      const ft = world.floatingTexts[i];
+      if (!battlefieldCuller.testAndTrack(ft.x, ft.y, 120)) continue;
+      ctx.globalAlpha = clamp(ft.life / ft.maxLife, 0, 1);
+      const fontPx = Math.round(13 * ft.scale);
+      if (fontPx !== lastFontPx) {
+        ctx.font = `bold ${fontPx}px "Chakra Petch", monospace`;
+        lastFontPx = fontPx;
+      }
+      ctx.strokeText(ft.text, ft.x, ft.y);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   ctx.restore(); // End world camera transform
+
+  // 9b. Subtle cached biome atmospheric edge vignette (screen-space, no double camera offset)
+  renderBattlefieldAtmosphere(
+    ctx,
+    viewW,
+    viewH,
+    world.biome,
+    world.time,
+    reduceMotion,
+  );
 
   // 10. Screen-space Selection Marquee Box
   if (selectionBox) {
@@ -3219,6 +4161,17 @@ export function renderBattlefield(
       ctx.restore();
     }
   }
+
+  // 11. Report live culling & pool telemetry (zero React re-renders)
+  perfTelemetry.recordEntities({
+    units: world.units.length,
+    buildings: world.buildings.length,
+    projectiles: world.projectiles.length,
+    particles: world.particles.length,
+    floatingTexts: world.floatingTexts.length,
+    culledEntities: battlefieldCuller.getCulledCount(),
+  });
+  perfTelemetry.recordPools(world.pools.getTelemetry());
 }
 
 function drawResourceNode(
@@ -3476,7 +4429,8 @@ function drawBuildingEntity(
     );
   }
 
-  // Faction base ring
+  // Ground contact shadow + faction base ring
+  drawContactShadow(ctx, b.x, b.y + b.radius * 0.35, b.radius * 0.95, 0.24);
   ctx.strokeStyle =
     b.faction === 'blue'
       ? 'rgba(56, 189, 248, 0.7)'
@@ -3585,6 +4539,8 @@ function drawUnitEntity(
   spriteRenderers: Record<string, SpriteRenderer>,
   isSelected: boolean,
   time: number,
+  reduceMotion = false,
+  stunned = false,
 ) {
   const spec = UNIT_SPECS[u.kind];
   const scaleMult =
@@ -3687,6 +4643,9 @@ function drawUnitEntity(
     );
   }
 
+  // Subtle dark contact shadow anchoring unit onto terrain
+  drawContactShadow(ctx, u.x, u.y + 5, u.radius * 0.96, isFloating ? 0.2 : 0.3);
+
   // Faction ring under feet
   ctx.strokeStyle =
     u.faction === 'blue' ? THEME.blueFaction : THEME.redFaction;
@@ -3784,6 +4743,27 @@ function drawUnitEntity(
     ctx.stroke();
   }
 
+  // Elite unit pulsing golden/crimson aura ring
+  if (u.isElite) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 6.2 + u.bobPhase);
+    ctx.strokeStyle =
+      u.faction === 'red'
+        ? `rgba(251, 146, 60, ${0.72 + pulse * 0.28})`
+        : `rgba(250, 204, 21, ${0.72 + pulse * 0.28})`;
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.ellipse(
+      u.x,
+      u.y + 5,
+      Math.max(6, u.radius * (1.34 + pulse * 0.06)),
+      Math.max(4, u.radius * (0.74 + pulse * 0.04)),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
   // Green selection ring
   if (isSelected) {
     const pulse = 1 + Math.sin(time * 7) * 0.06;
@@ -3802,19 +4782,63 @@ function drawUnitEntity(
     ctx.stroke();
   }
 
-  // Draw sprite (dynamic horizontal flip when facing left — base assets face right)
+  // Draw sprite with subtle breathing / attack squash-stretch micro-animations
+  const juice = getUnitJuiceTransform(u, time, reduceMotion);
   const drawX = u.x + attackLunge - drawSize / 2;
-  const drawY = u.y - drawSize * 0.78 - bob;
+  const drawY = u.y - drawSize * 0.78 - bob + juice.offsetY;
+  const pivotX = u.x + attackLunge;
+  const pivotY = u.y + 4 - bob + juice.offsetY;
 
   ctx.save();
-  if (!u.facingRight) {
-    ctx.translate(drawX + drawSize / 2, drawY);
-    ctx.scale(-1, 1);
-    renderUnitSpriteGraphic(ctx, u, -drawSize / 2, 0, drawSize, assets, spriteRenderers, time);
-  } else {
-    renderUnitSpriteGraphic(ctx, u, drawX, drawY, drawSize, assets, spriteRenderers, time);
+  ctx.translate(pivotX, pivotY);
+  if (juice.tiltRad !== 0) {
+    ctx.rotate(u.facingRight ? juice.tiltRad : -juice.tiltRad);
   }
+  ctx.scale((u.facingRight ? 1 : -1) * juice.scaleX, juice.scaleY);
+  renderUnitSpriteGraphic(
+    ctx,
+    u,
+    -drawSize / 2,
+    drawY - pivotY,
+    drawSize,
+    assets,
+    spriteRenderers,
+    time,
+  );
   ctx.restore();
+  void drawX;
+
+  // Primed elemental aura badge (shows enemy is primed for an Elemental Reaction!)
+  if (u.primedElement && u.primedElement !== 'worker') {
+    const primePulse = 0.75 + 0.25 * Math.sin(time * 9 + u.bobPhase);
+    ctx.save();
+    ctx.globalAlpha = primePulse;
+    drawElementBadge(
+      ctx,
+      u.x - u.radius * 0.85,
+      u.y - drawSize * 0.56,
+      u.primedElement,
+    );
+    ctx.restore();
+  }
+
+  // Stunned orbiting sparks indicator
+  if (stunned) {
+    ctx.save();
+    const sy = u.y - drawSize * 0.78 - 10;
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(u.x, sy, 11, 4.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    const sx1 = u.x + Math.cos(time * 8) * 11;
+    const sy1 = sy + Math.sin(time * 8) * 4.5;
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.arc(sx1, sy1, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Hit flash ring
   if (u.hitFlashTimer > 0) {
@@ -4005,87 +5029,6 @@ function drawElementBadge(
   ctx.restore();
 }
 
-function drawProjectile(ctx: CanvasRenderingContext2D, p: RTSWorld['projectiles'][number]) {
-  ctx.save();
-  if (p.isHeal) {
-    ctx.fillStyle = 'rgba(74, 222, 128, 0.45)';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#bbf7d0';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (p.element === 'arcane') {
-    ctx.fillStyle = 'rgba(192, 132, 252, 0.5)';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e9d5ff';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  } else if (p.element === 'lightning') {
-    // Jagged electric bolt
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    const dx = p.targetX - p.x;
-    const dy = p.targetY - p.y;
-    const d = Math.max(1, Math.hypot(dx, dy));
-    const tx = p.x - (dx / d) * 26;
-    const ty = p.y - (dy / d) * 26;
-    ctx.moveTo(tx, ty);
-    ctx.lineTo((tx + p.x) / 2 + (Math.random() - 0.5) * 10, (ty + p.y) / 2 + (Math.random() - 0.5) * 10);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-    ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (p.element === 'water') {
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath();
-    ctx.arc(p.x - 1.5, p.y - 1.5, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (p.element === 'plant') {
-    const ang = Math.atan2(p.targetY - p.y, p.targetX - p.x);
-    ctx.translate(p.x, p.y);
-    ctx.rotate(ang);
-    ctx.fillStyle = '#4ade80';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 9, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#14532d';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  } else if (p.element === 'siege') {
-    // Arcing molten seismic boulder
-    const prog = clamp(1 - p.life / p.maxLife, 0, 1);
-    const arcLift = Math.sin(prog * Math.PI) * 34;
-    ctx.fillStyle = '#475569';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y - arcLift, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = '#fb923c';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
 function drawFogLayer(
   ctx: CanvasRenderingContext2D,
   world: RTSWorld,
@@ -4097,24 +5040,52 @@ function drawFogLayer(
 ) {
   const fCtx = fogCanvas.getContext('2d');
   if (!fCtx) return;
-  if (fogCanvas.width !== world.fogCols || fogCanvas.height !== world.fogRows) {
+
+  const fogVersion = fogGridVersionMap.get(world.fogGrid) ?? 0;
+  const cached = fogCanvasCacheMap.get(fogCanvas);
+  const needsResize =
+    fogCanvas.width !== world.fogCols || fogCanvas.height !== world.fogRows;
+  const needsRedraw =
+    needsResize ||
+    !cached ||
+    cached.grid !== world.fogGrid ||
+    cached.version !== fogVersion ||
+    cached.cols !== world.fogCols ||
+    cached.rows !== world.fogRows;
+
+  if (needsResize) {
     fogCanvas.width = world.fogCols;
     fogCanvas.height = world.fogRows;
   }
 
-  fCtx.clearRect(0, 0, world.fogCols, world.fogRows);
-  for (let gy = 0; gy < world.fogRows; gy++) {
-    const rowOff = gy * world.fogCols;
-    for (let gx = 0; gx < world.fogCols; gx++) {
-      const state = world.fogGrid[rowOff + gx];
-      if (state === 0) {
-        fCtx.fillStyle = 'rgba(8, 12, 10, 0.96)';
-        fCtx.fillRect(gx, gy, 1, 1);
-      } else if (state === 1) {
-        fCtx.fillStyle = 'rgba(10, 15, 13, 0.52)';
-        fCtx.fillRect(gx, gy, 1, 1);
+  if (needsRedraw) {
+    fCtx.clearRect(0, 0, world.fogCols, world.fogRows);
+    let lastStyle = '';
+    for (let gy = 0; gy < world.fogRows; gy++) {
+      const rowOff = gy * world.fogCols;
+      for (let gx = 0; gx < world.fogCols; gx++) {
+        const state = world.fogGrid[rowOff + gx];
+        if (state === 0) {
+          if (lastStyle !== 'rgba(8, 12, 10, 0.96)') {
+            lastStyle = 'rgba(8, 12, 10, 0.96)';
+            fCtx.fillStyle = lastStyle;
+          }
+          fCtx.fillRect(gx, gy, 1, 1);
+        } else if (state === 1) {
+          if (lastStyle !== 'rgba(10, 15, 13, 0.52)') {
+            lastStyle = 'rgba(10, 15, 13, 0.52)';
+            fCtx.fillStyle = lastStyle;
+          }
+          fCtx.fillRect(gx, gy, 1, 1);
+        }
       }
     }
+    fogCanvasCacheMap.set(fogCanvas, {
+      grid: world.fogGrid,
+      version: fogVersion,
+      cols: world.fogCols,
+      rows: world.fogRows,
+    });
   }
 
   ctx.save();

@@ -15,6 +15,14 @@ import {
   UpgradeId,
 } from './constants';
 import {SpriteAnimationState} from './SpriteRenderer';
+import type {VfxState} from './systems/vfxJuice';
+import type {WorldPools} from './systems/objectPools';
+import type {
+  ElementalStatusState,
+  ReactionId,
+} from './systems/elementalReactions';
+import type {WaveEventState, WaveEventType} from './systems/waveEvents';
+import type {MatchStatsTracker} from './systems/playerProfile';
 
 export type UnitOrder =
   | 'idle'
@@ -57,6 +65,9 @@ export interface RTSUnit {
   healEffectTimer: number;
   slowTimer: number;
   ownerHeroId?: string | null;
+  isElite?: boolean;
+  primedElement?: ElementType | null;
+  eliteAbilityTimer?: number;
   animState: SpriteAnimationState;
   bobPhase: number;
 }
@@ -212,6 +223,26 @@ export interface RTSWorld {
   outcome: 'none' | 'victory' | 'defeat';
   nextEntityId: number;
   statusBanner: {text: string; color: string; timer: number} | null;
+  vfx: VfxState;
+  pools: WorldPools;
+  elementalStatus: ElementalStatusState;
+  waveEvents: WaveEventState;
+  matchStats: MatchStatsTracker;
+  activeWaveEvent: {
+    type: WaveEventType;
+    title: string;
+    subtitle: string;
+    color: string;
+    timer: number;
+    maxTimer: number;
+  } | null;
+  recentReaction: {
+    id: ReactionId;
+    name: string;
+    color: string;
+    timer: number;
+    maxTimer: number;
+  } | null;
 }
 
 export interface SelectionSummary {
@@ -263,5 +294,31 @@ export interface HudSnapshot {
     buildingsDestroyed: number;
     eraReached: EraLevel;
     time: number;
+  };
+  activeWaveEvent: {
+    type: WaveEventType;
+    title: string;
+    subtitle: string;
+    color: string;
+    timer: number;
+    maxTimer: number;
+  } | null;
+  recentReaction: {
+    id: ReactionId;
+    name: string;
+    color: string;
+    timer: number;
+    maxTimer: number;
+  } | null;
+  matchStats: {
+    damageByElement: Record<ElementType, number>;
+    reactionsTriggered: number;
+    elitesDefeated: number;
+    topReaction: {
+      id: ReactionId;
+      name: string;
+      count: number;
+      color: string;
+    } | null;
   };
 }
