@@ -48,6 +48,7 @@ import {
   renderBattlefield,
   renderMinimap,
   researchFactionUpgrade,
+  selectVisibleUnitsOfKind,
   updateWorld,
 } from './rtsEngine';
 import {HudSnapshot, RTSWorld} from './rtsTypes';
@@ -268,6 +269,11 @@ export default function App() {
     inside: false,
   });
   const minimapDragRef = useRef(false);
+  const lastUnitClickRef = useRef<{
+    unitId: string;
+    kind: UnitKind;
+    time: number;
+  }>({unitId: '', kind: 'bruto', time: 0});
 
   // Build world & terrain for selected level
   const resetWorldState = useCallback(
@@ -688,9 +694,28 @@ export default function App() {
         : null;
 
       if (allyUnit) {
-        world.selectedUnitIds = [allyUnit.id];
-        world.selectedBuildingId = null;
-        gameAudio.playCrispClick();
+        const now = performance.now();
+        const prevClick = lastUnitClickRef.current;
+        const isDoubleClick =
+          prevClick.kind === allyUnit.kind &&
+          now - prevClick.time <= 380 &&
+          (prevClick.unitId === allyUnit.id ||
+            world.selectedUnitIds.includes(allyUnit.id));
+
+        if (isDoubleClick) {
+          selectVisibleUnitsOfKind(world, allyUnit.kind, canvasWidth, canvasHeight);
+          lastUnitClickRef.current = {unitId: '', kind: allyUnit.kind, time: 0};
+          gameAudio.playConfirmSelect();
+        } else {
+          world.selectedUnitIds = [allyUnit.id];
+          world.selectedBuildingId = null;
+          lastUnitClickRef.current = {
+            unitId: allyUnit.id,
+            kind: allyUnit.kind,
+            time: now,
+          };
+          gameAudio.playCrispClick();
+        }
       } else if (allyBld) {
         // On touch, if Bruto workers are selected and tap an under-construction/damaged building -> build it!
         const hasSelectedBruto = world.units.some(
@@ -1684,7 +1709,13 @@ export default function App() {
               </div>
 
               {/* Contextual Action Buttons (Left/Main Scrollable Row) */}
-              <div className="flex items-stretch gap-1 overflow-x-auto touch-auto min-w-0 py-0.5">
+              <div
+                onWheel={(e) => {
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.currentTarget.scrollLeft += e.deltaY;
+                  }
+                }}
+                className="rts-scroll flex items-stretch gap-1 overflow-x-auto touch-auto min-w-0 py-0.5 pb-1">
                 {renderContextualActions()}
               </div>
             </div>
@@ -1717,7 +1748,7 @@ export default function App() {
       {/* START SCREEN */}
       {gameState.status === 'START' && !autoStartPending && assetsReady && (
         <MenuOverlay tone="neutral" zIndex={40}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#1c1712] border-2 border-[#c99b49] rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#1c1712] border-2 border-[#c99b49] rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <div className="px-2.5 py-0.5 rounded-full bg-amber-950/90 border border-amber-500/60 text-amber-300 text-[10px] font-bold tracking-widest uppercase [@media(max-height:450px)]:hidden">
               Estrategia Elemental en Tiempo Real
             </div>
@@ -1726,10 +1757,6 @@ export default function App() {
               style={{fontFamily: '"Silkscreen", monospace'}}>
               BASTIÓN ELEMENTAL
             </h1>
-            <p className="text-amber-100/90 text-sm [@media(max-height:450px)]:text-xs text-center line-clamp-2">
-              5 Niveles · 5 Eras · 11 Tropas · 10 Edificios · Evoluciones hasta
-              Apex.
-            </p>
 
             {/* Primary CTA ALWAYS above secondary info */}
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
@@ -1753,69 +1780,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* 5-Level Campaign Selector */}
-            <div className="w-full bg-[#14110d] border border-[#54432b] rounded-lg p-2 text-xs text-amber-100/90 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-bold text-amber-300 uppercase tracking-wider">
-                  Campaña ({TOTAL_LEVELS} Niveles)
-                </span>
-                <span className="text-amber-200/80 font-semibold truncate ml-2">
-                  {getLevelSpec(selectedLevel).name}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 gap-1">
-                {Array.from({length: TOTAL_LEVELS}, (_, idx) => idx + 1).map(
-                  (lvl) => {
-                    const active = selectedLevel === lvl;
-                    const cleared = completedLevels.includes(lvl);
-                    return (
-                      <button
-                        key={lvl}
-                        type="button"
-                        data-testid={`level-select-${lvl}`}
-                        onClick={() => {
-                          setSelectedLevel(lvl);
-                          resetWorldState(lvl);
-                          gameAudio.playCrispClick();
-                        }}
-                        className={`py-1 px-1 rounded border text-[11px] font-bold transition-colors ${
-                          active
-                            ? 'bg-amber-500 text-stone-950 border-amber-200'
-                            : cleared
-                              ? 'bg-emerald-950/70 text-emerald-200 border-emerald-500/60 hover:bg-emerald-900/70'
-                              : 'bg-[#241d15] text-amber-100 border-[#6e5838] hover:bg-[#342a1e]'
-                        }`}>
-                        Nv.{lvl}
-                        {cleared ? ' ★' : ''}
-                      </button>
-                    );
-                  },
-                )}
-              </div>
-              <div className="text-[10px] text-amber-100/75 text-center [@media(max-height:450px)]:hidden">
-                {getLevelSpec(selectedLevel).subtitle}
-              </div>
-            </div>
-
-            {/* Elemental Triangle Legend (hidden on short landscape to fit 0 scroll) */}
-            <div className="w-full bg-[#14110d] border border-[#54432b] rounded-lg p-2.5 text-xs text-amber-100/90 flex flex-col gap-1.5 [@media(max-height:450px)]:hidden">
-              <div className="font-bold text-amber-300 text-center text-[11px] uppercase tracking-wider">
-                Triángulo Elemental (+50% Daño)
-              </div>
-              <div className="flex items-center justify-around text-[11px] font-bold">
-                <span className="text-orange-400">▲ Fuego &gt; Planta</span>
-                <span className="text-emerald-400">◆ Planta &gt; Agua</span>
-                <span className="text-sky-400">● Agua &gt; Fuego</span>
-              </div>
-              {bestScore > 0 && (
-                <div className="text-center text-[11px] text-amber-200/80 pt-1 border-t border-stone-800">
-                  Mejor Puntuación: <strong className="text-amber-300">{bestScore}</strong>
-                </div>
-              )}
-            </div>
-
             <div className="w-full text-center text-[11px] [@media(max-height:450px)]:text-[10px] text-amber-200/75 tracking-wide pt-1.5 border-t border-[#54432b]/70">
-              Desarrollado por <span className="font-bold text-amber-300">EA00D009</span> (Fabricio Alvarez)
+              Desarrollado por <span className="font-bold text-amber-300">EA00D009</span>
             </div>
           </div>
         </MenuOverlay>
@@ -1824,7 +1790,7 @@ export default function App() {
       {/* GAME MENU / PAUSE OVERLAY (zIndex 40, keeps gameState.status === 'PLAYING') */}
       {gameState.status === 'PLAYING' && isGameMenuOpen && (
         <MenuOverlay tone="neutral" zIndex={40}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#1c1712] border-2 border-[#c99b49] rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#1c1712] border-2 border-[#c99b49] rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <h2
               className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-xl leading-tight font-bold text-amber-300 text-center"
               style={{fontFamily: '"Silkscreen", monospace'}}>
@@ -1916,7 +1882,7 @@ export default function App() {
             </div>
 
             <div className="w-full text-center text-[11px] [@media(max-height:450px)]:text-[10px] text-amber-200/75 tracking-wide pt-1.5 border-t border-[#54432b]/70">
-              Desarrollado por <span className="font-bold text-amber-300">EA00D009</span> (Fabricio Alvarez)
+              Desarrollado por <span className="font-bold text-amber-300">EA00D009</span>
             </div>
           </div>
         </MenuOverlay>
@@ -1925,7 +1891,7 @@ export default function App() {
       {/* HOW TO PLAY OVERLAY (zIndex 50, dims Game Menu / Start behind it) */}
       {isHowToPlayOpen && (
         <MenuOverlay tone="neutral" zIndex={50}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#19140f] border-2 border-amber-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-2 shadow-2xl">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#19140f] border-2 border-amber-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-2 shadow-2xl">
             <h2
               className="text-xl sm:text-2xl font-bold text-amber-300 text-center"
               style={{fontFamily: '"Silkscreen", monospace'}}>
@@ -1956,7 +1922,9 @@ export default function App() {
                 <ul className="list-disc pl-4 space-y-0.5 text-xs">
                   <li>
                     <strong>Seleccionar:</strong> Clic izquierdo / Tap en unidad
-                    o edificio; arrastra (o activa <em>Caja</em> en táctil) para
+                    o edificio; <strong>doble clic / doble tap</strong> en una
+                    unidad selecciona todas las del mismo tipo visibles en
+                    pantalla; arrastra (o activa <em>Caja</em> en táctil) para
                     seleccionar escuadrones.
                   </li>
                   <li>
@@ -2019,7 +1987,7 @@ export default function App() {
       {/* LEVEL COMPLETE OVERLAY (Levels 1..4) */}
       {gameState.status === 'LEVEL_COMPLETE' && (
         <MenuOverlay tone="victory" zIndex={45}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <Trophy
               size={36}
               className="text-amber-300 [@media(max-height:450px)]:hidden"
@@ -2080,7 +2048,7 @@ export default function App() {
       {/* VICTORY OVERLAY (Level 5 Campaign Complete) */}
       {gameState.status === 'VICTORY' && (
         <MenuOverlay tone="victory" zIndex={45}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <Trophy
               size={38}
               className="text-amber-300 [@media(max-height:450px)]:hidden"
@@ -2147,7 +2115,7 @@ export default function App() {
       {/* GAME OVER OVERLAY */}
       {gameState.status === 'GAME_OVER' && (
         <MenuOverlay tone="danger" zIndex={45}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#241313] border-2 border-rose-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#241313] border-2 border-rose-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <h1
               className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-rose-300 text-center"
               style={{fontFamily: '"Silkscreen", monospace'}}>

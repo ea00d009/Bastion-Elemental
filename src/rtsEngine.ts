@@ -30,6 +30,11 @@ import {
   isProceduralUnitKind,
 } from './ProceduralPixelArt';
 import {
+  drawProjectedSilhouetteShadow,
+  drawStaticSpriteShadow,
+} from './ShadowRenderer';
+import {renderDetailedTerrainCanvas} from './TerrainRenderer';
+import {
   RTSBuilding,
   RTSUnit,
   RTSWorld,
@@ -704,135 +709,7 @@ export function createTerrainCanvas(
   worldHeight: number,
   biome: BiomeId = 'meadow',
 ): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = worldWidth;
-  c.height = worldHeight;
-  const ctx = c.getContext('2d');
-  if (!ctx) return c;
-
-  const palette =
-    Object.values(LEVEL_SPECS).find((l) => l.biome === biome)?.palette ??
-    LEVEL_SPECS[1].palette;
-
-  // Base terrain
-  ctx.fillStyle = palette.grassBase;
-  ctx.fillRect(0, 0, worldWidth, worldHeight);
-
-  // Deterministic pseudo-random for crisp pixel-art terrain patches
-  let seed = 421337 + biome.charCodeAt(0) * 997;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-
-  // Large mottled biome regions
-  for (let i = 0; i < 260; i++) {
-    const px = Math.floor(rand() * worldWidth);
-    const py = Math.floor(rand() * worldHeight);
-    const rx = 45 + Math.floor(rand() * 115);
-    const ry = 35 + Math.floor(rand() * 85);
-    ctx.fillStyle =
-      i % 3 === 0
-        ? palette.grassMid
-        : i % 3 === 1
-          ? palette.grassShade
-          : palette.grassLight;
-    ctx.globalAlpha = 0.28;
-    ctx.beginPath();
-    ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // Pixelated dirt road connecting Blue Bastion (SW) -> Center -> Red Bastion (NE)
-  const drawRoadSegment = (
-    x1: number,
-    y1: number,
-    x2: number,
-    y2: number,
-    roadWidth: number,
-  ) => {
-    const dist = Math.hypot(x2 - x1, y2 - y1);
-    const steps = Math.max(10, Math.floor(dist / 18));
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const wobble = Math.sin(t * Math.PI * 3) * 28;
-      const rx = x1 + (x2 - x1) * t + wobble * 0.5;
-      const ry = y1 + (y2 - y1) * t - wobble * 0.5;
-      ctx.fillStyle = palette.dirtEdge;
-      ctx.beginPath();
-      ctx.ellipse(rx, ry, roadWidth * 0.62, roadWidth * 0.46, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const wobble = Math.sin(t * Math.PI * 3) * 28;
-      const rx = x1 + (x2 - x1) * t + wobble * 0.5;
-      const ry = y1 + (y2 - y1) * t - wobble * 0.5;
-      ctx.fillStyle = palette.dirtRoad;
-      ctx.beginPath();
-      ctx.ellipse(rx, ry, roadWidth * 0.48, roadWidth * 0.35, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  };
-
-  drawRoadSegment(370, worldHeight - 370, worldWidth * 0.5, worldHeight * 0.5, 92);
-  drawRoadSegment(worldWidth * 0.5, worldHeight * 0.5, worldWidth - 370, 370, 92);
-
-  // Central stone ruins plaza
-  ctx.fillStyle = 'rgba(130, 122, 102, 0.45)';
-  ctx.beginPath();
-  ctx.ellipse(worldWidth * 0.5, worldHeight * 0.5, 190, 145, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(212, 168, 79, 0.35)';
-  ctx.lineWidth = 4;
-  ctx.stroke();
-
-  // Base cobblestone plazas around both Bastions
-  const drawBasePlaza = (bx: number, by: number, tint: string) => {
-    ctx.fillStyle = 'rgba(155, 142, 118, 0.48)';
-    ctx.beginPath();
-    ctx.ellipse(bx, by + 16, 155, 118, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = tint;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([10, 8]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  };
-  drawBasePlaza(370, worldHeight - 370, 'rgba(56, 189, 248, 0.45)');
-  drawBasePlaza(worldWidth - 370, 370, 'rgba(248, 113, 113, 0.45)');
-
-  // Crisp pixel grass tufts & biome accents
-  for (let i = 0; i < 1600; i++) {
-    const tx = Math.floor(rand() * worldWidth);
-    const ty = Math.floor(rand() * worldHeight);
-    ctx.fillStyle = rand() > 0.5 ? palette.grassShade : palette.grassLight;
-    ctx.fillRect(tx, ty, 4, 4);
-    ctx.fillRect(tx + 4, ty - 4, 3, 4);
-    if (i % 14 === 0) {
-      ctx.fillStyle =
-        biome === 'ash'
-          ? '#fb923c'
-          : biome === 'swamp'
-            ? '#67e8f9'
-            : biome === 'storm'
-              ? '#fde047'
-              : biome === 'eclipse'
-                ? '#c084fc'
-                : i % 28 === 0
-                  ? '#fef08a'
-                  : '#fda4af';
-      ctx.fillRect(tx + 2, ty - 2, 4, 4);
-    }
-  }
-
-  // Decorative map border frame
-  ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 24;
-  ctx.strokeRect(12, 12, worldWidth - 24, worldHeight - 24);
-
-  return c;
+  return renderDetailedTerrainCanvas(worldWidth, worldHeight, biome);
 }
 
 // ============================================================================
@@ -1425,6 +1302,32 @@ export function findUnitAt(
     }
   }
   return best;
+}
+
+export function selectVisibleUnitsOfKind(
+  world: RTSWorld,
+  kind: UnitKind,
+  viewW: number,
+  viewH: number,
+): RTSUnit[] {
+  const minX = world.camX;
+  const maxX = world.camX + viewW;
+  const minY = world.camY;
+  const maxY = world.camY + viewH;
+  const visibleSameKind = world.units.filter(
+    (u) =>
+      u.faction === 'blue' &&
+      u.kind === kind &&
+      u.x >= minX - u.radius &&
+      u.x <= maxX + u.radius &&
+      u.y >= minY - u.radius &&
+      u.y <= maxY + u.radius,
+  );
+  if (visibleSameKind.length > 0) {
+    world.selectedUnitIds = visibleSameKind.map((u) => u.id);
+    world.selectedBuildingId = null;
+  }
+  return visibleSameKind;
 }
 
 export function findBuildingAt(
@@ -2932,20 +2835,6 @@ function drawResourceNode(
 ) {
   const shakeX = res.shakeTimer > 0 ? Math.sin(res.shakeTimer * 55) * 3 : 0;
 
-  // Contact shadow
-  ctx.fillStyle = 'rgba(10, 18, 8, 0.35)';
-  ctx.beginPath();
-  ctx.ellipse(
-    res.x,
-    res.y + res.radius * 0.45,
-    Math.max(4, res.radius * 1.05),
-    Math.max(4, res.radius * 0.52),
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fill();
-
   const imgKeyMap: Record<ResourceType, string> = {
     bayas: 'berry_bush',
     madera: 'exotic_tree',
@@ -2974,8 +2863,21 @@ function drawResourceNode(
   const {w, h} = dimMap[res.type];
   const dx = res.x - w / 2 + shakeX;
   const dy = res.y - h * 0.72;
+  const spriteImg = assets[imgKeyMap[res.type]];
 
-  drawAsset(ctx, assets[imgKeyMap[res.type]], dx, dy, w, h, (fCtx) => {
+  // Directional silhouette-matched shadow (exact tree/bush/quarry/crystal shape)
+  drawStaticSpriteShadow(
+    ctx,
+    spriteImg,
+    res.x + shakeX,
+    res.y + h * 0.24,
+    w,
+    h,
+    0.34,
+    h * 0.04,
+  );
+
+  drawAsset(ctx, spriteImg, dx, dy, w, h, (fCtx) => {
     fCtx.fillStyle = RESOURCE_LABELS[res.type].color;
     fCtx.beginPath();
     fCtx.arc(res.x, res.y, Math.max(4, res.radius), 0, Math.PI * 2);
@@ -2994,18 +2896,9 @@ function drawResourceNode(
   }
 }
 
-function drawBuildingSpriteOnly(
-  ctx: CanvasRenderingContext2D,
+function getStaticBuildingSpriteInfo(
   kind: BuildingKind,
-  x: number,
-  y: number,
-  assets: Record<string, HTMLImageElement | null>,
-  time = 0,
-) {
-  if (drawProceduralBuilding(ctx, kind, x, y, time)) {
-    return;
-  }
-
+): {key: string; w: number; h: number; anchorY: number} | null {
   const map: Partial<
     Record<BuildingKind, {key: string; w: number; h: number; anchorY: number}>
   > = {
@@ -3040,7 +2933,22 @@ function drawBuildingSpriteOnly(
       anchorY: 0.82,
     },
   };
-  const info = map[kind];
+  return map[kind] ?? null;
+}
+
+function drawBuildingSpriteOnly(
+  ctx: CanvasRenderingContext2D,
+  kind: BuildingKind,
+  x: number,
+  y: number,
+  assets: Record<string, HTMLImageElement | null>,
+  time = 0,
+) {
+  if (drawProceduralBuilding(ctx, kind, x, y, time)) {
+    return;
+  }
+
+  const info = getStaticBuildingSpriteInfo(kind);
   if (!info) return;
   drawAsset(
     ctx,
@@ -3063,19 +2971,37 @@ function drawBuildingEntity(
   isSelected: boolean,
   time: number,
 ) {
-  // Base shadow
-  ctx.fillStyle = 'rgba(8, 12, 8, 0.42)';
-  ctx.beginPath();
-  ctx.ellipse(
-    b.x,
-    b.y + b.radius * 0.42,
-    Math.max(6, b.radius * 1.08),
-    Math.max(6, b.radius * 0.56),
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fill();
+  // Silhouette-matched architectural ground shadow
+  const shadowAlpha = b.underConstruction
+    ? 0.2 + b.buildProgress * 0.16
+    : 0.36;
+  const staticInfo = getStaticBuildingSpriteInfo(b.kind);
+  if (staticInfo) {
+    drawStaticSpriteShadow(
+      ctx,
+      assets[staticInfo.key],
+      b.x,
+      b.y + staticInfo.h * (1 - staticInfo.anchorY) - staticInfo.h * 0.05,
+      staticInfo.w,
+      staticInfo.h,
+      shadowAlpha,
+      staticInfo.h * 0.04,
+    );
+  } else {
+    // Procedural pixel-art building shadow (exact roof, spires, battlements, obelisk)
+    drawProjectedSilhouetteShadow(
+      ctx,
+      b.x,
+      b.y + 14,
+      110,
+      135,
+      0.88,
+      (sCtx, ox, oy) => {
+        drawProceduralBuilding(sCtx, b.kind, ox, oy - 14, time);
+      },
+      shadowAlpha,
+    );
+  }
 
   // Faction base ring
   ctx.strokeStyle =
@@ -3203,19 +3129,64 @@ function drawUnitEntity(
     ? Math.abs(Math.sin(u.bobPhase)) * 4
     : 0;
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(6, 12, 6, 0.38)';
-  ctx.beginPath();
-  ctx.ellipse(
-    u.x,
-    u.y + 6,
-    Math.max(4, u.radius * 0.95),
-    Math.max(3, u.radius * 0.48),
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fill();
+  // Live animated silhouette ground shadow matching exact pose & facing direction
+  if (u.kind === 'terralith') {
+    const w = Math.round(
+      getConfig('assetTerralithWidth') * (drawSize / UNIT_SPECS.terralith.spriteSize),
+    );
+    const h = Math.round(
+      getConfig('assetTerralithHeight') * (drawSize / UNIT_SPECS.terralith.spriteSize),
+    );
+    drawStaticSpriteShadow(
+      ctx,
+      assets['terralith_siege'],
+      u.x,
+      u.y + 8,
+      w,
+      h,
+      0.35,
+      h * 0.08,
+    );
+  } else {
+    drawProjectedSilhouetteShadow(
+      ctx,
+      u.x,
+      u.y + 6,
+      drawSize,
+      drawSize,
+      0.86,
+      (sCtx, ox, oy) => {
+        sCtx.save();
+        if (!u.facingRight) {
+          sCtx.translate(ox, oy - drawSize * 0.86);
+          sCtx.scale(-1, 1);
+          renderUnitSpriteGraphic(
+            sCtx,
+            u,
+            -drawSize / 2,
+            0,
+            drawSize,
+            assets,
+            spriteRenderers,
+            time,
+          );
+        } else {
+          renderUnitSpriteGraphic(
+            sCtx,
+            u,
+            ox - drawSize / 2,
+            oy - drawSize * 0.86,
+            drawSize,
+            assets,
+            spriteRenderers,
+            time,
+          );
+        }
+        sCtx.restore();
+      },
+      0.34,
+    );
+  }
 
   // Faction ring under feet
   ctx.strokeStyle =

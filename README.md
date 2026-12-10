@@ -16,21 +16,28 @@
   <img src="https://img.shields.io/badge/Gradle-8.11-02303A?style=for-the-badge&logo=gradle&logoColor=white" alt="Gradle 8.11" />
 </p>
 
-> **Versión actual:** `v0.1.0-beta` (Beta 1)  
-> **Desarrollado por:** **EA00D009** (Fabricio Alvarez)
+> **Versión actual:** `v0.2.0-beta` (Beta 2)  
+> **Desarrollado por:** **EA00D009**
 
 ## Descargar demo para Android (APK)
 
 <p align="center">
-  <a href="https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.1.0-beta.apk">
-    <img src="https://img.shields.io/badge/Descargar_APK_Demo-v0.1.0--beta_(19.8_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Descargar Bastión Elemental APK Beta 1" />
+  <a href="https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk">
+    <img src="https://img.shields.io/badge/Descargar_APK-v0.2.0--beta_(Beta_2_%C2%B7_18.8_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Descargar Bastión Elemental APK Beta 2" />
   </a>
 </p>
 
-- **Descarga directa:** [Bastion-Elemental-v0.1.0-beta.apk](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.1.0-beta.apk) *(Android 6.0+ / API 23+, ~19.8 MB, 100% offline)*
+- **Descarga directa (última versión):** [Bastion-Elemental-v0.2.0-beta.apk](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk) *(Android 6.0+ / API 23+, ~18.8 MB, 100% offline)*
 - **Instalación:** descargá el archivo `.apk` en tu celular, abrilo y habilitá **Instalar apps desconocidas** si Android lo solicita *(al ser una beta de prueba fuera de Google Play, seleccioná **Instalar de todas formas** si aparece el aviso de Play Protect)*.
 
-**Bastión Elemental** es un juego de estrategia en tiempo real (**RTS 2D en pixel-art**) para web y **Android**, donde recolectás cuatro recursos, construís tu aldea, evolucionás criaturas elementales a través de tres Eras y enfrentás a una IA rival autónoma hasta destruir el **Bastión Principal enemigo**.
+### Historial de versiones (APK)
+
+| Versión | Etapa | `versionCode` | Tamaño | Descarga | Novedades principales |
+| :---: | :---: | :---: | :---: | :---: | --- |
+| **`v0.2.0-beta`** | **Beta 2** *(actual)* | `2` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk) | Campaña de **5 niveles y biomas**, **5 Eras**, **5 tropas nuevas** (*Pyroclast, Cryomancer, Floramage, Voltstriker, Aetherion*), **5 edificios nuevos** (*Almacén, Muralla, Santuario Arcano, Torre Infernal, Obelisco Solar*), evoluciones **Omega** y **Apex**, selección por **doble clic/tap**, terreno refinado, sombras proyectadas por silueta, portada limpia y scrollbar temático. |
+| `v0.1.0-beta` | Beta 1 | `1` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.1.0-beta.apk) | Primera versión jugable para web y Android (Capacitor 7): 1 mapa, 3 Eras, 6 tropas, 5 edificios, evoluciones *Major* y *Rex*, niebla de guerra, IA autónoma y audio offline. |
+
+**Bastión Elemental** es un juego de estrategia en tiempo real (**RTS 2D en pixel-art**) para web y **Android**, donde recolectás cuatro recursos, construís tu aldea, evolucionás criaturas elementales a través de **cinco Eras** y conquistás una campaña de **cinco niveles** hasta destruir el **Bastión Principal enemigo**.
 
 ---
 
@@ -65,20 +72,24 @@
 
 ## Características principales (Features)
 
-### Progresión por 3 Eras y evoluciones
-- **Era 1 — Pueblo Inicial:** recolección base, Refugios, Dojo Elemental y criaturas iniciales.
-- **Era 2 — Era de los Desafíos:** desbloquea Laboratorio Académico, Torres Energéticas, mejoras permanentes (`+20% ATQ`, `+20% DEF`, `+25% Recolección`) y la evolución **Major** (`+35% PV`, `+30% ATQ`).
-- **Era 3 — Era del Gran Torneo:** desbloquea la evolución suprema **Rex** (`+75% PV`, `+65% ATQ`, sprites evolucionados) y la unidad de asedio **Terralith**.
+### Progresión por 5 Eras, 5 niveles y evoluciones hasta Apex
+- **Campaña de 5 niveles con biomas propios:** *Pradera del Alba*, *Cañón de Ceniza*, *Pantano de Cristal*, *Meseta de Tormentas* y *Ciudadela del Eclipse*, con mapas crecientes (hasta `3400×2400`) e IA rival escalada.
+- **Era 1 — Pueblo Inicial:** recolección base, Refugios, Almacén Elemental (punto de entrega cercano + ingreso pasivo), Dojo Elemental y criaturas iniciales.
+- **Era 2 — Era de los Desafíos:** Laboratorio Académico, Santuario Arcano, Muralla Rúnica, Torre Energética, **Pyroclast** (área), **Cryomancer** (ralentiza `-40%`), mejoras permanentes y evolución **Major** (`+35% PV`, `+30% ATQ`).
+- **Era 3 — Gran Torneo:** evolución **Rex** (`+75% PV`, `+65% ATQ`), **Floramage** (druida sanador), **Voltstriker** (rayo en cadena), coloso **Terralith** (`+150%` vs edificios), *Vientos de Guerra* y *Arquitectura Rúnica*.
+- **Era 4 — Era de los Titanes:** evolución **Omega** (`+125% PV`, `+110% ATQ`), **Torre Infernal** (daño en área) y mejoras de combate nivel II.
+- **Era 5 — Ascensión Elemental:** evolución final **Apex** (`+185% PV`, `+160% ATQ`), **Obelisco Solar** (maravilla con recursos pasivos y aura global `+15% ATQ`) y el Titán legendario **Aetherion** (tope máximo de población: **80**).
 
 ### Motor de juego, IA y experiencia móvil
+- **Sombras reales y terreno detallado:** sombras direccionales proyectadas con la silueta animada de cada unidad, árbol y edificio, sobre terreno orgánico con caminos, patios de piedra y estanques por bioma.
 - **Niebla de guerra en 3 estados:** inexplorado, explorado fuera de visión y visión activa en tiempo real.
-- **IA rival autónoma (Facción Roja):** recolecta recursos, construye su propia base, avanza de Era y envía oleadas tácticas crecientes.
+- **IA rival autónoma (Facción Roja):** recolecta recursos, construye hasta Obelisco Solar y Torre Infernal, avanza hasta Era V y envía oleadas combinadas.
 - **Minimapa interactivo:** muestra terreno, niebla de guerra, unidades aliadas/enemigas, rectángulo de cámara y alertas visuales/sonoras de ataque.
 - **Controles duales (Desktop + Táctil nativo):**
-  - *PC:* clic izquierdo / caja de selección por arrastre, clic derecho contextual inteligente, cámara con `WASD` / flechas / bordes, pausa con `Espacio` y velocidad `1x / 2x` con `V`.
-  - *Android / Táctil:* interacción directa sin pad virtual (toque contextual para mover/recolectar/atacar/construir, arrastre para mover cámara, botón de caja de selección táctil, orientación horizontal automática y pantalla completa inmersiva).
+  - *PC:* clic izquierdo / **doble clic** para seleccionar todas las unidades visibles del mismo tipo / caja de selección por arrastre, clic derecho contextual inteligente, cámara con `WASD` / flechas / bordes, pausa con `Espacio` y velocidad `1x / 2x` con `V`.
+  - *Android / Táctil:* toque contextual para mover/recolectar/atacar/construir, **doble tap** para seleccionar todas las unidades visibles del mismo tipo, arrastre para mover cámara, botón de caja de selección táctil, orientación horizontal automática y pantalla completa inmersiva.
 - **Audio completo offline:** música de fondo en bucle continuo sin cortes (Web Audio API con crossfade) y efectos de sonido retro sintetizados en tiempo real.
-- **Persistencia local:** guarda automáticamente la mejor puntuación en `localStorage` y funciona **100% offline** en Android.
+- **Testing automatizado:** suites de **Vitest** (motor y simulación headless) y **Playwright** (E2E desktop + móvil táctil), documentadas en [docs/TESTING.md](docs/TESTING.md).
 
 ---
 
@@ -112,14 +123,21 @@ bastion-elemental/
 │       ├── audio/            # Música de fondo (bgm_battlefield.mp3)
 │       └── images/           # Spritesheets originales de criaturas, edificios y recursos
 ├── releases/
-│   └── Bastion-Elemental-v0.1.0-beta.apk  # APK demo compilado listo para instalar en Android
+│   ├── Bastion-Elemental-v0.1.0-beta.apk  # APK Beta 1
+│   └── Bastion-Elemental-v0.2.0-beta.apk  # APK Beta 2 (actual)
+├── e2e/
+│   └── game.spec.ts          # Pruebas E2E con Playwright (desktop y móvil táctil)
 ├── src/
 │   ├── App.tsx               # Bucle principal, HUD, entrada y menús
 │   ├── rtsEngine.ts          # Simulación RTS, combate, IA enemiga, fog of war y render
 │   ├── rtsTypes.ts           # Tipos del mundo, unidades, edificios y HUD
-│   ├── constants.ts          # Balanceo, costos, Eras, mejoras y paleta visual
+│   ├── constants.ts          # Balanceo, 5 niveles, 5 Eras, 11 tropas, 10 edificios y mejoras
+│   ├── ProceduralPixelArt.ts # Sprites procedurales animados de nuevas tropas y edificios
+│   ├── ShadowRenderer.ts     # Sombras direccionales proyectadas por silueta real
+│   ├── TerrainRenderer.ts    # Generador de terreno detallado por bioma
 │   ├── SpriteRenderer.ts     # Reproductor de animaciones por spritesheet
 │   ├── TouchControls.tsx     # Detección y gestión de controles táctiles
+│   ├── __tests__/            # Pruebas unitarias y simulación headless con Vitest
 │   ├── index.tsx             # Punto de entrada React
 │   ├── index.css             # Configuración Tailwind y estilos base móviles
 │   └── utils/                # Audio (BackgroundMusic), helpers y adaptador offline
@@ -167,12 +185,12 @@ android/app/build/outputs/apk/debug/app-debug.apk
 
 ---
 
-## Hoja de ruta / Próximas mejoras (post-Beta 1)
-- Ajustes de ergonomía táctil y balanceo a partir de pruebas en dispositivos reales.
+## Hoja de ruta / Próximas mejoras (post-Beta 2)
+- Ajustes de balanceo fino entre Eras IV–V y nuevas tropas a partir de partidas reales.
 - Generación de build de producción firmado (`.aab` / `.apk` release) para distribución.
-- Nuevos mapas y niveles de dificultad para la IA rival.
+- Pruebas automatizadas en dispositivo Android real con Google ARTEMIS + MCP.
 
 ---
 
 ## Créditos
-Desarrollado por **EA00D009 (Fabricio Alvarez)**.
+Desarrollado por **EA00D009**.

@@ -16,3 +16,32 @@ body,
   user-select: none;
   overscroll-behavior: none;
 }
+
+/* Custom dark-fantasy scrollbars (replaces default OS gray scrollbars) */
+.rts-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 130, 72, 0.7) rgba(20, 16, 12, 0.55);
+}
+
+.rts-scroll::-webkit-scrollbar {
+  height: 5px;
+  width: 5px;
+}
+
+.rts-scroll::-webkit-scrollbar-track {
+  background: rgba(18, 14, 10, 0.65);
+  border-radius: 9999px;
+}
+
+.rts-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #7c5e34, #c99b49);
+  border-radius: 9999px;
+}
+
+.rts-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, #a67f45, #eab95c);
+}
+
+.rts-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}

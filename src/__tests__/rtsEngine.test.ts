@@ -25,6 +25,7 @@ import {
   placeBuildingAt,
   queueUnitTraining,
   researchFactionUpgrade,
+  selectVisibleUnitsOfKind,
   spawnBuilding,
   spawnUnit,
   spendResources,
@@ -513,6 +514,31 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       // 5) Aetherion tiene multiplicador de daño contra edificios (+75%)
       const mult = getElementalMultiplier('arcane', 'worker', true, 1.75);
       expect(mult.mult).toBe(1.75);
+    });
+
+    it('selectVisibleUnitsOfKind selecciona todas las unidades aliadas del mismo tipo visibles en cámara', () => {
+      const world = createInitialWorld(1280, 720, 1);
+      // Cámara inicial enfocada en base azul (SW)
+      const offscreenBruto = spawnUnit(world, 'blue', 'bruto', world.width - 120, 120);
+      const visibleDraconis1 = spawnUnit(world, 'blue', 'draconis', world.camX + 200, world.camY + 200);
+      const visibleDraconis2 = spawnUnit(world, 'blue', 'draconis', world.camX + 450, world.camY + 320);
+      const offscreenDraconis = spawnUnit(world, 'blue', 'draconis', world.width - 150, 150);
+      // Enemigo del mismo tipo dentro de cámara no debe seleccionarse
+      const enemyDraconis = spawnUnit(world, 'red', 'draconis', world.camX + 300, world.camY + 250);
+
+      // Doble clic en Bruto -> selecciona los 3 Brutos visibles, no el offscreen
+      const pickedBrutos = selectVisibleUnitsOfKind(world, 'bruto', 1280, 720);
+      expect(pickedBrutos).toHaveLength(3);
+      expect(world.selectedUnitIds).not.toContain(offscreenBruto.id);
+      expect(world.selectedBuildingId).toBeNull();
+
+      // Doble clic en Draconis -> selecciona solo los 2 Draconis aliados visibles
+      const pickedDraconis = selectVisibleUnitsOfKind(world, 'draconis', 1280, 720);
+      expect(pickedDraconis.map((u) => u.id).sort()).toEqual(
+        [visibleDraconis1.id, visibleDraconis2.id].sort(),
+      );
+      expect(world.selectedUnitIds).not.toContain(offscreenDraconis.id);
+      expect(world.selectedUnitIds).not.toContain(enemyDraconis.id);
     });
   });
 });
