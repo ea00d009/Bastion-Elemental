@@ -106,6 +106,15 @@ import {
   recordEliteKill,
   recordReaction,
 } from './systems/playerProfile';
+import {
+  HeroBuildConfig,
+  computeHeroStats,
+  getHeroAttackCooldownMult,
+  sanitizeHeroBuild,
+} from './systems/heroCustomization';
+
+// Lightweight per-projectile reactionPowerMult lookup (avoids mutating pooled Projectile schema)
+const projectileReactionMult = new Map<string, number>();
 
 // ============================================================================
 // PERF ENGINE SCRATCH BUFFERS (ZERO PER-FRAME ALLOCATIONS)
@@ -177,6 +186,9 @@ function bindParticleSpawner(world: RTSWorld): (p: Particle) => void {
  * and clears transient VFX/status buffers on match reset or teardown.
  */
 export function releaseWorldResources(world: RTSWorld): void {
+  for (let i = 0; i < world.projectiles.length; i++) {
+    projectileReactionMult.delete(world.projectiles[i].id);
+  }
   world.pools.releaseAll({
     particles: world.particles,
     projectiles: world.projectiles,
@@ -475,6 +487,15 @@ export function computeUnitStats(
 ): {maxHp: number; attack: number; defense: number; speed: number} {
   const spec = UNIT_SPECS[kind];
   const up = world.factions[faction].upgrades;
+  const isPlayerHero = faction === 'blue' && isHeroUnitKind(kind);
+  const heroCustom = isPlayerHero
+    ? computeHeroStats(kind as HeroId, world.heroBuild)
+    : null;
+  const baseHp = heroCustom ? heroCustom.maxHp : spec.hp;
+  const baseAtk = heroCustom ? heroCustom.attack : spec.attack;
+  const baseDef = heroCustom ? heroCustom.defense : spec.defense;
+  const baseSpeed = heroCustom ? heroCustom.speed : spec.speed;
+
   const hpEvo =
     evoStage === 4
       ? 2.85
@@ -502,10 +523,10 @@ export function computeUnitStats(
   const assistScale = assistOn && faction === 'red' ? 0.85 : 1.0;
 
   return {
-    maxHp: Math.round(spec.hp * hpEvo * hpTechBonus * assistScale),
-    attack: Math.round(spec.attack * atkEvo * atkBonus * assistScale),
-    defense: Math.round((spec.defense + evoStage * 2) * defBonus),
-    speed: spec.speed * getConfig('unitSpeedMultiplier') * speedTechBonus,
+    maxHp: Math.round(baseHp * hpEvo * hpTechBonus * assistScale),
+    attack: Math.round(baseAtk * atkEvo * atkBonus * assistScale),
+    defense: Math.round((baseDef + evoStage * 2) * defBonus),
+    speed: baseSpeed * getConfig('unitSpeedMultiplier') * speedTechBonus,
   };
 }
 
@@ -520,6 +541,10 @@ export function spawnUnit(
   const spec = UNIT_SPECS[kind];
   const evoStage = getEvoStageForUnit(world, faction, kind);
   const stats = computeUnitStats(world, faction, kind, evoStage, assistOn);
+  const isPlayerHero = faction === 'blue' && isHeroUnitKind(kind);
+  const heroCustom = isPlayerHero
+    ? computeHeroStats(kind as HeroId, world.heroBuild)
+    : null;
   const u: RTSUnit = {
     id: nextId(world, 'u'),
     faction,
@@ -534,7 +559,7 @@ export function spawnUnit(
     maxHp: stats.maxHp,
     attack: stats.attack,
     defense: stats.defense,
-    range: spec.range,
+    range: heroCustom ? heroCustom.range : spec.range,
     speed: stats.speed,
     radius: spec.radius,
     vision: spec.vision,
@@ -552,6 +577,13 @@ export function spawnUnit(
     hitFlashTimer: 0,
     healEffectTimer: 0,
     slowTimer: 0,
+    ...(heroCustom
+      ? {
+          attackCooldownMult: getHeroAttackCooldownMult(world.heroBuild),
+          auraRadiusMult: heroCustom.auraRadiusMult,
+          reactionPowerMult: heroCustom.reactionPowerMult,
+        }
+      : {}),
     animState: {currentAction: 'idle', currentFrame: 0, timer: 0},
     bobPhase: Math.random() * Math.PI * 2,
   };
@@ -626,7 +658,9 @@ export function createInitialWorld(
   explicitSeed?: number,
   heroKind: HeroId = 'ignis',
   petKind: PetId = 'fenix_brasita',
+  heroBuild?: HeroBuildConfig,
 ): RTSWorld {
+  const sanitizedHeroBuild = sanitizeHeroBuild(heroBuild);
   const levelSpec = getLevelSpec(level);
   const enemyLead = getEnemyHeroAndPetForLevel(levelSpec.level);
   const mapSeed =
@@ -761,6 +795,7 @@ export function createInitialWorld(
     elementalStatus: createElementalStatusState(),
     waveEvents: createWaveEventState(mapSeed),
     matchStats: createMatchStats(),
+    heroBuild: sanitizedHeroBuild,
     activeWaveEvent: null,
     recentReaction: null,
   };
@@ -2363,7 +2398,7 @@ function updateUnits(
         h.faction === u.faction &&
         h.id !== u.id &&
         UNIT_SPECS[h.kind].heroAura === 'speed' &&
-        Math.hypot(h.x - u.x, h.y - u.y) <= 220,
+        Math.hypot(h.x - u.x, h.y - u.y) <= 220 * (h.auraRadiusMult ?? 1),
     );
     const baseSpeed = speedHeroNearby ? u.speed * 1.12 : u.speed;
     const effSpeed = u.slowTimer > 0 ? baseSpeed * 0.6 : baseSpeed;
@@ -2377,13 +2412,16 @@ function updateUnits(
 
     // Hero Healing Aura (Sylvan)
     if (UNIT_SPECS[u.kind].heroAura === 'heal') {
+      const auraMult = u.auraRadiusMult ?? 1;
+      const auraRange = 220 * auraMult;
+      const healRate = 6 * auraMult;
       for (const ally of world.units) {
         if (
           ally.faction === u.faction &&
           ally.hp < ally.maxHp &&
-          Math.hypot(ally.x - u.x, ally.y - u.y) <= 220
+          Math.hypot(ally.x - u.x, ally.y - u.y) <= auraRange
         ) {
-          ally.hp = Math.min(ally.maxHp, ally.hp + 6 * dt);
+          ally.hp = Math.min(ally.maxHp, ally.hp + healRate * dt);
         }
       }
     }
@@ -2717,7 +2755,7 @@ function updateUnits(
           desiredAction = u.attackAnimTimer > 0 ? 'attack' : 'idle';
           if (u.attackTimer <= 0) {
             const spec = UNIT_SPECS[u.kind];
-            u.attackTimer = spec.attackCooldown;
+            u.attackTimer = spec.attackCooldown * (u.attackCooldownMult ?? 1);
             u.attackAnimTimer = 0.42;
             desiredAction = 'attack';
             performUnitAttack(world, u, targetUnit, targetBuilding);
@@ -2841,7 +2879,7 @@ function performUnitAttack(
       h.faction === attacker.faction &&
       h.id !== attacker.id &&
       UNIT_SPECS[h.kind].heroAura === 'attack' &&
-      Math.hypot(h.x - attacker.x, h.y - attacker.y) <= 220,
+      Math.hypot(h.x - attacker.x, h.y - attacker.y) <= 220 * (h.auraRadiusMult ?? 1),
   );
   const dmgMult = (hasObelisco ? 1.15 : 1.0) * (hasHeroAtkAura ? 1.12 : 1.0);
   const effectiveAttack = Math.round(attacker.attack * dmgMult);
@@ -2871,7 +2909,7 @@ function performUnitAttack(
       espectro_hielo: 450,
       acechador_abismo: 490,
     };
-    spawnProjectile(world, (proj) => {
+    const proj = spawnProjectile(world, (proj) => {
       proj.id = nextId(world, 'p');
       proj.faction = attacker.faction;
       proj.element = attacker.element;
@@ -2895,6 +2933,9 @@ function performUnitAttack(
       proj.life = 1.5;
       proj.maxLife = 1.5;
     });
+    if (proj && attacker.reactionPowerMult && attacker.reactionPowerMult !== 1) {
+      projectileReactionMult.set(proj.id, attacker.reactionPowerMult);
+    }
     if (visible) {
       sfxEngine.playElementalAttack(attacker.element);
     }
@@ -2909,6 +2950,8 @@ function performUnitAttack(
       false,
       spec.slowDuration,
       spec.buildingMultiplier,
+      false,
+      attacker.reactionPowerMult ?? 1,
     );
     if (visible) {
       sfxEngine.playElementalAttack(attacker.element);
@@ -2922,7 +2965,10 @@ function updateProjectiles(world: RTSWorld, dt: number) {
     const p = world.projectiles[i];
     if (p.life <= 0) continue;
     p.life -= dt;
-    if (p.life <= 0) continue;
+    if (p.life <= 0) {
+      projectileReactionMult.delete(p.id);
+      continue;
+    }
 
     // Track target slightly for crisp hit feel
     const tUnit = world.units.find((u) => u.id === p.targetId);
@@ -2972,6 +3018,8 @@ function updateProjectiles(world: RTSWorld, dt: number) {
 
       const impactX = p.targetX;
       const impactY = p.targetY;
+      const projReactionMult = projectileReactionMult.get(p.id) ?? 1;
+      projectileReactionMult.delete(p.id);
       applyDamage(
         world,
         p.faction,
@@ -2981,6 +3029,8 @@ function updateProjectiles(world: RTSWorld, dt: number) {
         p.isSiege,
         p.slowDuration,
         p.buildingMultiplier,
+        false,
+        projReactionMult,
       );
 
       // Area splash damage (Pyroclast, Torre Infernal, Aetherion)
@@ -3091,6 +3141,7 @@ function applyDamage(
   slowDuration?: number,
   buildingMultiplier?: number,
   fromReaction = false,
+  reactionPowerMult = 1,
 ) {
   const uIdx = world.units.findIndex((u) => u.id === targetId);
   if (uIdx !== -1) {
@@ -3140,6 +3191,11 @@ function applyDamage(
 
     const triggered = reactionOutcome.triggered;
     if (triggered) {
+      if (reactionPowerMult !== 1 && triggered.bonusDamage > 0) {
+        triggered.bonusDamage = Math.round(
+          triggered.bonusDamage * reactionPowerMult,
+        );
+      }
       target.primedElement = null;
       if (triggered.bonusDamage > 0) {
         target.hp -= triggered.bonusDamage;

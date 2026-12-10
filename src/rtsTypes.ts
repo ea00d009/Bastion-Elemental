@@ -23,6 +23,7 @@ import type {
 } from './systems/elementalReactions';
 import type {WaveEventState, WaveEventType} from './systems/waveEvents';
 import type {MatchStatsTracker} from './systems/playerProfile';
+import type {HeroBuildConfig} from './systems/heroCustomization';
 
 export type UnitOrder =
   | 'idle'
@@ -68,6 +69,9 @@ export interface RTSUnit {
   isElite?: boolean;
   primedElement?: ElementType | null;
   eliteAbilityTimer?: number;
+  attackCooldownMult?: number;
+  auraRadiusMult?: number;
+  reactionPowerMult?: number;
   animState: SpriteAnimationState;
   bobPhase: number;
 }
@@ -228,6 +232,7 @@ export interface RTSWorld {
   elementalStatus: ElementalStatusState;
   waveEvents: WaveEventState;
   matchStats: MatchStatsTracker;
+  heroBuild: HeroBuildConfig;
   activeWaveEvent: {
     type: WaveEventType;
     title: string;

@@ -1,5 +1,9 @@
 import { ElementType } from '../constants';
 import { ReactionId } from './elementalReactions';
+import {
+  HeroBuildConfig,
+  sanitizeHeroBuild,
+} from './heroCustomization';
 
 export const PROFILE_STORAGE_KEY = 'bastion_profile_v1';
 
@@ -16,6 +20,7 @@ export interface PlayerPreferences {
   lastHero?: string;
   lastPet?: string;
   lastMap?: string;
+  heroBuild?: HeroBuildConfig;
 }
 
 export interface PlayerProfile {
@@ -180,6 +185,11 @@ function sanitizeProfile(raw: unknown): PlayerProfile {
     if (typeof p.lastMap === 'string' && p.lastMap.length > 0) {
       base.prefs.lastMap = p.lastMap;
     }
+    if (p.heroBuild && typeof p.heroBuild === 'object') {
+      base.prefs.heroBuild = sanitizeHeroBuild(
+        p.heroBuild as Partial<HeroBuildConfig>,
+      );
+    }
   }
 
   return base;
@@ -220,6 +230,10 @@ export function updatePlayerPrefs(
   storage?: StorageLike | null,
 ): PlayerProfile {
   const profile = loadPlayerProfile(storage);
+  const nextHeroBuild =
+    patch.heroBuild !== undefined
+      ? sanitizeHeroBuild(patch.heroBuild)
+      : profile.prefs.heroBuild;
   profile.prefs = {
     ...profile.prefs,
     ...patch,
@@ -229,6 +243,7 @@ export function updatePlayerPrefs(
         : patch.defaultSpeed === 1
           ? 1
           : profile.prefs.defaultSpeed,
+    ...(nextHeroBuild ? { heroBuild: nextHeroBuild } : {}),
   };
   savePlayerProfile(profile, storage);
   return profile;

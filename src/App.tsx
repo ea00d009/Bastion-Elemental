@@ -7,6 +7,7 @@ import {
   Menu,
   Pause,
   Play,
+  Settings,
   Shield,
   Sparkles,
   Volume2,
@@ -14,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {HeroConfigModal} from './components/HeroConfigModal';
 import {MatchSummaryModal} from './components/MatchSummaryModal';
 import {PerfOverlay} from './components/PerfOverlay';
 import {SettingsPauseModal} from './components/SettingsPauseModal';
@@ -78,6 +80,10 @@ import {HudSnapshot, RTSWorld} from './rtsTypes';
 import {SpriteRenderer} from './SpriteRenderer';
 import {type AudioPrefs, sfxEngine} from './systems/audioSfx';
 import {REACTION_LIST} from './systems/elementalReactions';
+import {
+  type HeroBuildConfig,
+  sanitizeHeroBuild,
+} from './systems/heroCustomization';
 import {FrameLoopController, perfTelemetry} from './systems/perfEngine';
 import {
   commitMatchToProfile,
@@ -196,6 +202,7 @@ export default function App() {
   const matchCommittedRef = useRef(false);
   const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
+  const [isHeroConfigOpen, setIsHeroConfigOpen] = useState(false);
   const [isSimPaused, setIsSimPaused] = useState(false);
   const [simSpeed, setSimSpeed] = useState<1 | 2>(
     () => initialProfileRef.current.prefs.defaultSpeed,
@@ -241,6 +248,8 @@ export default function App() {
   isGameMenuOpenRef.current = isGameMenuOpen;
   const isHowToPlayOpenRef = useRef(isHowToPlayOpen);
   isHowToPlayOpenRef.current = isHowToPlayOpen;
+  const isHeroConfigOpenRef = useRef(isHeroConfigOpen);
+  isHeroConfigOpenRef.current = isHeroConfigOpen;
   const isSimPausedRef = useRef(isSimPaused);
   isSimPausedRef.current = isSimPaused;
   const simSpeedRef = useRef(simSpeed);
@@ -360,6 +369,11 @@ export default function App() {
   });
   const selectedHeroRef = useRef<HeroId>(selectedHero);
   selectedHeroRef.current = selectedHero;
+  const [selectedHeroBuild, setSelectedHeroBuild] = useState<HeroBuildConfig>(
+    () => sanitizeHeroBuild(initialProfileRef.current.prefs.heroBuild),
+  );
+  const selectedHeroBuildRef = useRef<HeroBuildConfig>(selectedHeroBuild);
+  selectedHeroBuildRef.current = selectedHeroBuild;
   const [selectedPet, setSelectedPet] = useState<PetId>(() => {
     const saved = initialProfileRef.current.prefs.lastPet as PetId | undefined;
     return saved && PLAYER_PET_IDS.includes(saved) ? saved : 'fenix_brasita';
@@ -477,18 +491,21 @@ export default function App() {
     time: number;
   }>({unitId: '', kind: 'bruto', time: 0});
 
-  // Build world & terrain for selected level + map type + Hero + Pet
+  // Build world & terrain for selected level + map type + Hero + Pet + Hero Build
   const resetWorldState = useCallback(
     (
       levelToLoad?: number,
       mapTypeOverride?: MapTypeId,
       heroOverride?: HeroId,
       petOverride?: PetId,
+      heroBuildOverride?: HeroBuildConfig,
     ) => {
       const targetLevel = levelToLoad ?? selectedLevelRef.current;
       const targetMap = mapTypeOverride ?? selectedMapTypeRef.current;
       const targetHero = heroOverride ?? selectedHeroRef.current;
       const targetPet = petOverride ?? selectedPetRef.current;
+      const targetHeroBuild =
+        heroBuildOverride ?? selectedHeroBuildRef.current;
       if (worldRef.current) {
         releaseWorldResources(worldRef.current);
       }
@@ -500,6 +517,7 @@ export default function App() {
         undefined,
         targetHero,
         targetPet,
+        targetHeroBuild,
       );
       setVfxPreferences(world.vfx, {
         reduceMotion: reduceMotionRef.current,
@@ -586,7 +604,10 @@ export default function App() {
 
   useEffect(() => {
     const canHandleBackKey =
-      gameState.status !== 'START' || isGameMenuOpen || isHowToPlayOpen;
+      gameState.status !== 'START' ||
+      isGameMenuOpen ||
+      isHowToPlayOpen ||
+      isHeroConfigOpen;
     (window as CustomWindow).canHandleBackKey = canHandleBackKey;
     if (window.parent && window.parent !== window) {
       window.parent.postMessage(
@@ -597,7 +618,7 @@ export default function App() {
         '*',
       );
     }
-  }, [gameState.status, isGameMenuOpen, isHowToPlayOpen]);
+  }, [gameState.status, isGameMenuOpen, isHowToPlayOpen, isHeroConfigOpen]);
 
   const inputRef = useInput(canvasRef, true, {
     width: canvasWidth,
@@ -617,6 +638,7 @@ export default function App() {
       setSelectedLevel(clampedLevel);
       setIsGameMenuOpen(false);
       setIsHowToPlayOpen(false);
+      setIsHeroConfigOpen(false);
       setIsSimPaused(false);
       setTouchBoxMode(false);
       resetWorldState(clampedLevel);
@@ -1334,6 +1356,8 @@ export default function App() {
             setHud(buildHudSnapshot(worldRef.current));
           } else if (isHowToPlayOpenRef.current) {
             setIsHowToPlayOpen(false);
+          } else if (isHeroConfigOpenRef.current) {
+            setIsHeroConfigOpen(false);
           } else if (currentStatus === 'PLAYING') {
             setIsGameMenuOpen((open) => {
               if (open) frameLoop.reset();
@@ -1381,7 +1405,11 @@ export default function App() {
     gameState.status === 'PLAYING' && !isGameMenuOpen && !isSimPaused;
 
   const startBtnRef = useAutoFocus<HTMLButtonElement>(
-    gameState.status === 'START' && !autoStartPending && assetsReady && !isHowToPlayOpen,
+    gameState.status === 'START' &&
+      !autoStartPending &&
+      assetsReady &&
+      !isHowToPlayOpen &&
+      !isHeroConfigOpen,
   );
 
   // Contextual actions renderer for bottom-left RTS panel
@@ -2207,12 +2235,38 @@ export default function App() {
 
             {/* Hero & Companion Pet Explicit Selectors (never random) */}
             <div className="w-full bg-[#14110d] border border-[#54432b] rounded-lg p-2 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-bold text-amber-300 uppercase tracking-wider">
-                  Héroe
+              <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold text-amber-300 uppercase tracking-wider shrink-0">
+                    Héroe
+                  </span>
+                  <span className="text-amber-200/80 font-semibold truncate">
+                    {UNIT_SPECS[selectedHero].role}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="open-hero-config"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsHeroConfigOpen(true);
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gradient-to-b from-amber-400/95 to-amber-600/95 hover:from-amber-300 hover:to-amber-500 text-stone-950 border border-amber-200 text-[10px] font-extrabold shadow-sm transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200">
+                  <Settings size={11} />
+                  <span>Atributos</span>
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#1d1710] border border-[#4a3a24]/80 text-[10px] text-amber-200/85">
+                <span
+                  data-testid="hero-build-summary"
+                  className="font-bold tracking-wide tabular-nums truncate">
+                  FUE {selectedHeroBuild.fuerza} · VEL{' '}
+                  {selectedHeroBuild.velocidad} · VIT{' '}
+                  {selectedHeroBuild.vitalidad} · MAE{' '}
+                  {selectedHeroBuild.maestria}
                 </span>
-                <span className="text-amber-200/80 font-semibold truncate ml-2">
-                  {UNIT_SPECS[selectedHero].role}
+                <span className="text-[9px] text-amber-300/75 uppercase font-semibold shrink-0">
+                  Personalizable
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-1">
@@ -2398,6 +2452,28 @@ export default function App() {
           </div>
         </MenuOverlay>
       )}
+
+      {/* HERO ATTRIBUTE CUSTOMIZATION MODAL (Start Screen) */}
+      <HeroConfigModal
+        isOpen={gameState.status === 'START' && isHeroConfigOpen}
+        heroKind={selectedHero}
+        build={selectedHeroBuild}
+        onChange={(nextBuild) => {
+          const safe = sanitizeHeroBuild(nextBuild);
+          setSelectedHeroBuild(safe);
+          selectedHeroBuildRef.current = safe;
+          updatePlayerPrefs({heroBuild: safe});
+          resetWorldState(
+            selectedLevelRef.current,
+            selectedMapTypeRef.current,
+            selectedHeroRef.current,
+            selectedPetRef.current,
+            safe,
+          );
+        }}
+        onClose={() => setIsHeroConfigOpen(false)}
+        onUiClick={() => sfxEngine.playUi('click')}
+      />
 
       {/* GAME MENU / PAUSE OVERLAY (zIndex 40, keeps gameState.status === 'PLAYING') */}
       <SettingsPauseModal

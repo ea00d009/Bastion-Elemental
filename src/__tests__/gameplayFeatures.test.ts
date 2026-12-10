@@ -30,6 +30,16 @@ import {
   updateWaveEvents,
 } from '../systems/waveEvents';
 import {
+  DEFAULT_HERO_BUILD,
+  HERO_BUILD_PRESETS,
+  HERO_STAT_MAX_PER_ATTR,
+  HERO_STAT_META,
+  HERO_STAT_POINT_BUDGET,
+  computeHeroStats,
+  getHeroBuildPointsUsed,
+  sanitizeHeroBuild,
+} from '../systems/heroCustomization';
+import {
   KEYBOARD_SHORTCUTS,
   PROFILE_STORAGE_KEY,
   StorageLike,
@@ -457,5 +467,103 @@ describe('Perfil Persistente y Telemetría de Partida (playerProfile)', () => {
     expect(keys).toContain('Doble clic');
     expect(keys).toContain('WASD / Flechas');
     expect(keys).toContain('Esc');
+  });
+});
+
+describe('Personalización de Atributos de Héroe (heroCustomization)', () => {
+  it('define metadatos en español, presupuesto de 6 puntos y 4 presets válidos', () => {
+    expect(HERO_STAT_POINT_BUDGET).toBe(6);
+    expect(HERO_STAT_MAX_PER_ATTR).toBe(5);
+    expect(HERO_STAT_META).toHaveLength(4);
+    expect(HERO_BUILD_PRESETS).toHaveLength(4);
+    expect(getHeroBuildPointsUsed(DEFAULT_HERO_BUILD)).toBe(6);
+
+    for (const preset of HERO_BUILD_PRESETS) {
+      expect(getHeroBuildPointsUsed(preset.build)).toBe(HERO_STAT_POINT_BUDGET);
+      expect(sanitizeHeroBuild(preset.build)).toEqual(preset.build);
+    }
+  });
+
+  it('sanitiza presupuestos excedidos, valores negativos/decimales y entradas nulas', () => {
+    expect(sanitizeHeroBuild(null)).toEqual(DEFAULT_HERO_BUILD);
+    expect(sanitizeHeroBuild(undefined)).toEqual(DEFAULT_HERO_BUILD);
+    expect(sanitizeHeroBuild({})).toEqual(DEFAULT_HERO_BUILD);
+
+    const trimmed = sanitizeHeroBuild({
+      fuerza: 5,
+      velocidad: 5,
+      vitalidad: 5,
+      maestria: 5,
+    });
+    expect(getHeroBuildPointsUsed(trimmed)).toBe(HERO_STAT_POINT_BUDGET);
+    expect(trimmed).toEqual({
+      fuerza: 5,
+      velocidad: 1,
+      vitalidad: 0,
+      maestria: 0,
+    });
+
+    const clamped = sanitizeHeroBuild({
+      fuerza: -3,
+      velocidad: 9.7,
+      vitalidad: 1.9,
+      maestria: Number.NaN,
+    });
+    expect(clamped).toEqual({
+      fuerza: 0,
+      velocidad: 5,
+      vitalidad: 1,
+      maestria: 0,
+    });
+  });
+
+  it('calcula multiplicadores exactos para Fuerza, Velocidad, Vitalidad y Maestría', () => {
+    const base = computeHeroStats('ignis', {
+      fuerza: 0,
+      velocidad: 0,
+      vitalidad: 0,
+      maestria: 0,
+    });
+    const assault = computeHeroStats('ignis', {
+      fuerza: 4,
+      velocidad: 2,
+      vitalidad: 0,
+      maestria: 0,
+    });
+    const tankMaster = computeHeroStats('ignis', {
+      fuerza: 0,
+      velocidad: 0,
+      vitalidad: 4,
+      maestria: 2,
+    });
+
+    expect(assault.attack).toBeGreaterThan(base.attack);
+    expect(assault.speed).toBeGreaterThan(base.speed);
+    expect(assault.attackCooldown).toBeLessThan(base.attackCooldown);
+
+    expect(tankMaster.maxHp).toBeGreaterThan(base.maxHp);
+    expect(tankMaster.defense).toBe(base.defense + 4);
+    expect(tankMaster.range).toBeGreaterThan(base.range);
+    expect(tankMaster.auraRadiusMult).toBeCloseTo(1.16, 3);
+    expect(tankMaster.reactionPowerMult).toBeCloseTo(1.3, 3);
+  });
+
+  it('persiste y sanitiza heroBuild dentro de playerProfile prefs', () => {
+    const storage = createMemoryStorage();
+    const updated = updatePlayerPrefs(
+      {
+        heroBuild: { fuerza: 4, velocidad: 2, vitalidad: 3, maestria: 3 },
+      },
+      storage,
+    );
+    expect(getHeroBuildPointsUsed(updated.prefs.heroBuild!)).toBe(6);
+
+    const reloaded = loadPlayerProfile(storage);
+    expect(reloaded.prefs.heroBuild).toEqual({
+      fuerza: 4,
+      velocidad: 2,
+      vitalidad: 0,
+      maestria: 0,
+    });
   });
 });

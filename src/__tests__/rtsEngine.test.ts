@@ -40,6 +40,10 @@ import {
 } from '../rtsEngine';
 import type {RTSWorld} from '../rtsTypes';
 import {spawnTelegraph} from '../systems/waveEvents';
+import {
+  DEFAULT_HERO_BUILD,
+  computeHeroStats,
+} from '../systems/heroCustomization';
 
 function stepWorld(
   world: RTSWorld,
@@ -791,6 +795,80 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       );
       // También verificamos que el thinkTimer en lateWorld es más rápido que en earlyWorld
       expect(lateWorld.ai.thinkTimer).toBeLessThanOrEqual(4.2);
+    });
+
+    it('aplica HeroBuildConfig personalizado al Héroe al inicio, al revivir y conserva compatibilidad por defecto', () => {
+      // 1) Compatibilidad por defecto sin heroBuild explícito -> usa DEFAULT_HERO_BUILD
+      const defaultWorld = createInitialWorld(
+        1280,
+        720,
+        1,
+        'bosque',
+        6060,
+        'ignis',
+        'fenix_brasita',
+      );
+      expect(defaultWorld.heroBuild).toEqual(DEFAULT_HERO_BUILD);
+      const defaultHero = defaultWorld.units.find(
+        (u) => u.faction === 'blue' && u.kind === 'ignis',
+      )!;
+      const expectedDefault = computeHeroStats('ignis', DEFAULT_HERO_BUILD);
+      expect(defaultHero.maxHp).toBe(expectedDefault.maxHp);
+      expect(defaultHero.attack).toBe(expectedDefault.attack);
+      expect(defaultHero.defense).toBe(expectedDefault.defense);
+      expect(defaultHero.range).toBe(expectedDefault.range);
+
+      // 2) Build personalizado (Tanque + Maestría) al inicio y al revivir desde el Bastión
+      const customBuild = {fuerza: 0, velocidad: 1, vitalidad: 3, maestria: 2};
+      const customWorld = createInitialWorld(
+        1280,
+        720,
+        1,
+        'bosque',
+        6060,
+        'nerida',
+        'lobo_glacial',
+        customBuild,
+      );
+      customWorld.vfx.prefs.reduceMotion = true;
+      const expectedCustom = computeHeroStats('nerida', customBuild);
+      const customHero = customWorld.units.find(
+        (u) => u.faction === 'blue' && u.kind === 'nerida',
+      )!;
+
+      expect(customHero.maxHp).toBe(expectedCustom.maxHp);
+      expect(customHero.attack).toBe(expectedCustom.attack);
+      expect(customHero.defense).toBe(expectedCustom.defense);
+      expect(customHero.range).toBe(expectedCustom.range);
+      expect(customHero.auraRadiusMult).toBeCloseTo(expectedCustom.auraRadiusMult, 3);
+      expect(customHero.reactionPowerMult).toBeCloseTo(
+        expectedCustom.reactionPowerMult,
+        3,
+      );
+      expect(customHero.attackCooldownMult).toBeCloseTo(0.96, 3);
+
+      // Matar al héroe y revivirlo desde el Bastión -> mantiene los atributos personalizados
+      customWorld.factions.blue.resources = {
+        bayas: 800,
+        madera: 800,
+        piedra: 800,
+        polvo: 800,
+      };
+      customWorld.units = customWorld.units.filter((u) => u.id !== customHero.id);
+      expect(reviveFactionHero(customWorld, 'blue')).toBe(true);
+      stepWorld(customWorld, UNIT_SPECS.nerida.trainTime + 1, 0.1);
+
+      const revivedHero = customWorld.units.find(
+        (u) => u.faction === 'blue' && u.kind === 'nerida',
+      );
+      expect(revivedHero).toBeDefined();
+      expect(revivedHero!.maxHp).toBe(expectedCustom.maxHp);
+      expect(revivedHero!.defense).toBe(expectedCustom.defense);
+      expect(revivedHero!.range).toBe(expectedCustom.range);
+      expect(revivedHero!.reactionPowerMult).toBeCloseTo(
+        expectedCustom.reactionPowerMult,
+        3,
+      );
     });
   });
 });
