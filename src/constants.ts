@@ -15,7 +15,10 @@ export type ElementType =
   | 'water'
   | 'plant'
   | 'lightning'
-  | 'siege';
+  | 'siege'
+  | 'arcane';
+
+export type EraLevel = 1 | 2 | 3 | 4 | 5;
 
 export type UnitKind =
   | 'bruto'
@@ -23,21 +26,37 @@ export type UnitKind =
   | 'aquarius'
   | 'botanicus'
   | 'sparklet'
-  | 'terralith';
+  | 'pyroclast'
+  | 'cryomancer'
+  | 'floramage'
+  | 'voltstriker'
+  | 'terralith'
+  | 'aetherion';
 
 export type BuildingKind =
   | 'bastion'
   | 'refugio'
+  | 'almacen'
+  | 'muralla'
   | 'dojo'
+  | 'santuario'
   | 'laboratorio'
-  | 'torre';
+  | 'torre'
+  | 'torre_infernal'
+  | 'obelisco';
 
 export type UpgradeId =
   | 'attack_up'
+  | 'attack_up_2'
   | 'defense_up'
+  | 'defense_up_2'
   | 'gather_up'
+  | 'swift_march'
+  | 'fortify_walls'
   | 'evo_major'
-  | 'evo_rex';
+  | 'evo_rex'
+  | 'evo_omega'
+  | 'evo_apex';
 
 /**
  * Configuration for Bastión Elemental (2D RTS).
@@ -128,7 +147,7 @@ export const CONFIG = {
     group: 'Rules',
   },
   maxPopulationCap: {
-    value: 45,
+    value: 80,
     type: 'number',
     label: 'Max Population Cap',
     group: 'Rules',
@@ -458,10 +477,11 @@ export const THEME = {
   plant: '#4ade80',
   lightning: '#fde047',
   siege: '#d97706',
+  arcane: '#c084fc',
   worker: '#d6a66e',
 };
 
-export const TOTAL_LEVELS = 1;
+export const TOTAL_LEVELS = 5;
 export const FOG_CELL_SIZE = 50;
 export const BASTION_HEAL_RADIUS = 215;
 export const BASTION_HEAL_RATE = 9; // HP per second
@@ -469,14 +489,195 @@ export const WORKER_CARRY_CAPACITY = 15;
 export const WORKER_GATHER_DURATION = 1.65; // seconds per load
 export const BUILDING_CONSTRUCTION_RATE = 52; // HP per second per builder
 
+export type BiomeId = 'meadow' | 'ash' | 'swamp' | 'storm' | 'eclipse';
+
+export interface LevelSpec {
+  level: number;
+  name: string;
+  subtitle: string;
+  biome: BiomeId;
+  worldWidth: number;
+  worldHeight: number;
+  aiAggression: number;
+  aiStartingEra: EraLevel;
+  enemyBastionHp: number;
+  aiResourceTrickleMult: number;
+  playerStartBonus: number;
+  enemyStartingBuildings: BuildingKind[];
+  enemyStartingArmy: UnitKind[];
+  palette: {
+    grassBase: string;
+    grassMid: string;
+    grassLight: string;
+    grassShade: string;
+    dirtRoad: string;
+    dirtEdge: string;
+    minimapBg: string;
+    border: string;
+  };
+}
+
+export const LEVEL_SPECS: Record<number, LevelSpec> = {
+  1: {
+    level: 1,
+    name: 'Pradera del Alba',
+    subtitle: 'Escaramuza equilibrada para forjar tu aldea y dominar las Eras.',
+    biome: 'meadow',
+    worldWidth: 2600,
+    worldHeight: 2000,
+    aiAggression: 1.0,
+    aiStartingEra: 1,
+    enemyBastionHp: 1200,
+    aiResourceTrickleMult: 1.0,
+    playerStartBonus: 0,
+    enemyStartingBuildings: [],
+    enemyStartingArmy: ['draconis'],
+    palette: {
+      grassBase: '#4c7a38',
+      grassMid: '#56883f',
+      grassLight: '#679c49',
+      grassShade: '#3d662d',
+      dirtRoad: '#a68759',
+      dirtEdge: '#876b44',
+      minimapBg: '#2d4b23',
+      border: '#253b1c',
+    },
+  },
+  2: {
+    level: 2,
+    name: 'Cañón de Ceniza',
+    subtitle: 'Tierras volcánicas con un Dojo rival activo y primera torre defensiva.',
+    biome: 'ash',
+    worldWidth: 2800,
+    worldHeight: 2100,
+    aiAggression: 1.12,
+    aiStartingEra: 1,
+    enemyBastionHp: 1550,
+    aiResourceTrickleMult: 1.15,
+    playerStartBonus: 40,
+    enemyStartingBuildings: ['dojo', 'torre'],
+    enemyStartingArmy: ['draconis', 'aquarius'],
+    palette: {
+      grassBase: '#5c4638',
+      grassMid: '#6b5140',
+      grassLight: '#7c5d49',
+      grassShade: '#4a372c',
+      dirtRoad: '#9a7b63',
+      dirtEdge: '#735845',
+      minimapBg: '#3e2d24',
+      border: '#2e1f19',
+    },
+  },
+  3: {
+    level: 3,
+    name: 'Pantano de Cristal',
+    subtitle: 'El rival arranca en Era II con Laboratorio y doble torre energética.',
+    biome: 'swamp',
+    worldWidth: 3000,
+    worldHeight: 2200,
+    aiAggression: 1.22,
+    aiStartingEra: 2,
+    enemyBastionHp: 1950,
+    aiResourceTrickleMult: 1.3,
+    playerStartBonus: 80,
+    enemyStartingBuildings: ['dojo', 'laboratorio', 'torre', 'torre'],
+    enemyStartingArmy: ['draconis', 'aquarius', 'botanicus', 'cryomancer'],
+    palette: {
+      grassBase: '#2f5a4f',
+      grassMid: '#37685b',
+      grassLight: '#447b6c',
+      grassShade: '#24473e',
+      dirtRoad: '#76897c',
+      dirtEdge: '#54665b',
+      minimapBg: '#1e3c35',
+      border: '#172d28',
+    },
+  },
+  4: {
+    level: 4,
+    name: 'Meseta de Tormentas',
+    subtitle: 'Fortaleza enemiga con Santuario Arcano, Murallas y oleadas combinadas.',
+    biome: 'storm',
+    worldWidth: 3200,
+    worldHeight: 2300,
+    aiAggression: 1.32,
+    aiStartingEra: 2,
+    enemyBastionHp: 2450,
+    aiResourceTrickleMult: 1.45,
+    playerStartBonus: 130,
+    enemyStartingBuildings: ['dojo', 'santuario', 'torre', 'torre', 'muralla', 'muralla'],
+    enemyStartingArmy: ['draconis', 'pyroclast', 'cryomancer', 'botanicus', 'voltstriker'],
+    palette: {
+      grassBase: '#3f4756',
+      grassMid: '#495264',
+      grassLight: '#586277',
+      grassShade: '#313845',
+      dirtRoad: '#83827d',
+      dirtEdge: '#60605d',
+      minimapBg: '#272d38',
+      border: '#1d222b',
+    },
+  },
+  5: {
+    level: 5,
+    name: 'Ciudadela del Eclipse',
+    subtitle: 'Batalla final en Era V: destruye la fortaleza suprema del Imperio Rojo.',
+    biome: 'eclipse',
+    worldWidth: 3400,
+    worldHeight: 2400,
+    aiAggression: 1.45,
+    aiStartingEra: 3,
+    enemyBastionHp: 3200,
+    aiResourceTrickleMult: 1.65,
+    playerStartBonus: 200,
+    enemyStartingBuildings: [
+      'dojo',
+      'santuario',
+      'laboratorio',
+      'torre',
+      'torre',
+      'torre_infernal',
+      'muralla',
+      'muralla',
+    ],
+    enemyStartingArmy: [
+      'draconis',
+      'pyroclast',
+      'cryomancer',
+      'botanicus',
+      'floramage',
+      'voltstriker',
+      'terralith',
+    ],
+    palette: {
+      grassBase: '#3a2b3d',
+      grassMid: '#46334a',
+      grassLight: '#563f5b',
+      grassShade: '#2c202f',
+      dirtRoad: '#7c6573',
+      dirtEdge: '#584552',
+      minimapBg: '#251a28',
+      border: '#1b121e',
+    },
+  },
+};
+
+export function getLevelSpec(level: number): LevelSpec {
+  const clamped = Math.max(1, Math.min(TOTAL_LEVELS, Math.floor(level || 1)));
+  return LEVEL_SPECS[clamped] ?? LEVEL_SPECS[1];
+}
+
 export interface UnitSpec {
   kind: UnitKind;
   name: string;
   majorName: string;
   rexName: string;
+  omegaName: string;
+  apexName: string;
   element: ElementType;
   elementLabel: string;
   role: string;
+  trainedAt: 'bastion' | 'dojo' | 'santuario';
   cost: ResourceCost;
   trainTime: number;
   hp: number;
@@ -488,8 +689,14 @@ export interface UnitSpec {
   vision: number;
   radius: number;
   spriteSize: number;
-  eraRequired: 1 | 2 | 3;
+  eraRequired: EraLevel;
   bonusHint: string;
+  isRanged?: boolean;
+  splashRadius?: number;
+  slowDuration?: number;
+  chainTargets?: number;
+  healPower?: number;
+  buildingMultiplier?: number;
 }
 
 export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
@@ -498,9 +705,12 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     name: 'Bruto',
     majorName: 'Bruto',
     rexName: 'Bruto',
+    omegaName: 'Bruto',
+    apexName: 'Bruto',
     element: 'worker',
     elementLabel: 'Obrero',
     role: 'Recolector y Constructor',
+    trainedAt: 'bastion',
     cost: {bayas: 50, madera: 0, piedra: 0, polvo: 0},
     trainTime: 4.0,
     hp: 80,
@@ -520,9 +730,12 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     name: 'Draconis',
     majorName: 'Draconis Major',
     rexName: 'Draconis Rex',
+    omegaName: 'Draconis Omega',
+    apexName: 'Draconis Apex',
     element: 'fire',
     elementLabel: 'Fuego',
     role: 'Infantería Cuerpo a Cuerpo',
+    trainedAt: 'dojo',
     cost: {bayas: 65, madera: 0, piedra: 0, polvo: 20},
     trainTime: 4.5,
     hp: 135,
@@ -542,9 +755,12 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     name: 'Aquarius',
     majorName: 'Aquarius Major',
     rexName: 'Aquarius Rex',
+    omegaName: 'Aquarius Omega',
+    apexName: 'Aquarius Apex',
     element: 'water',
     elementLabel: 'Agua',
     role: 'Tirador a Distancia',
+    trainedAt: 'dojo',
     cost: {bayas: 60, madera: 15, piedra: 0, polvo: 25},
     trainTime: 4.8,
     hp: 105,
@@ -558,15 +774,19 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     spriteSize: 64,
     eraRequired: 1,
     bonusHint: '+50% daño vs Fuego',
+    isRanged: true,
   },
   botanicus: {
     kind: 'botanicus',
     name: 'Botanicus',
     majorName: 'Botanicus Major',
     rexName: 'Botanicus Rex',
+    omegaName: 'Botanicus Omega',
+    apexName: 'Botanicus Apex',
     element: 'plant',
     elementLabel: 'Planta',
     role: 'Tanque Guardián',
+    trainedAt: 'dojo',
     cost: {bayas: 75, madera: 25, piedra: 0, polvo: 15},
     trainTime: 5.2,
     hp: 205,
@@ -580,15 +800,19 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     spriteSize: 68,
     eraRequired: 1,
     bonusHint: '+50% daño vs Agua',
+    isRanged: true,
   },
   sparklet: {
     kind: 'sparklet',
     name: 'Sparklet',
-    majorName: 'Sparklet',
-    rexName: 'Sparklet',
+    majorName: 'Sparklet Major',
+    rexName: 'Sparklet Rex',
+    omegaName: 'Sparklet Omega',
+    apexName: 'Sparklet Apex',
     element: 'lightning',
     elementLabel: 'Rayo',
     role: 'Explorador Veloz',
+    trainedAt: 'dojo',
     cost: {bayas: 50, madera: 0, piedra: 0, polvo: 30},
     trainTime: 3.6,
     hp: 85,
@@ -602,15 +826,127 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     spriteSize: 62,
     eraRequired: 1,
     bonusHint: 'Gran visión en Niebla de Guerra',
+    isRanged: true,
+  },
+  pyroclast: {
+    kind: 'pyroclast',
+    name: 'Pyroclast',
+    majorName: 'Pyroclast Major',
+    rexName: 'Pyroclast Rex',
+    omegaName: 'Pyroclast Omega',
+    apexName: 'Pyroclast Apex',
+    element: 'fire',
+    elementLabel: 'Fuego',
+    role: 'Artillero de Magma (Área)',
+    trainedAt: 'dojo',
+    cost: {bayas: 85, madera: 20, piedra: 30, polvo: 45},
+    trainTime: 5.6,
+    hp: 150,
+    attack: 23,
+    defense: 4,
+    range: 210,
+    speed: 96,
+    attackCooldown: 1.65,
+    vision: 300,
+    radius: 19,
+    spriteSize: 66,
+    eraRequired: 2,
+    bonusHint: 'Explosión de magma en área (+50% vs Planta)',
+    isRanged: true,
+    splashRadius: 72,
+  },
+  cryomancer: {
+    kind: 'cryomancer',
+    name: 'Cryomancer',
+    majorName: 'Cryomancer Major',
+    rexName: 'Cryomancer Rex',
+    omegaName: 'Cryomancer Omega',
+    apexName: 'Cryomancer Apex',
+    element: 'water',
+    elementLabel: 'Agua',
+    role: 'Mago Glacial (Control)',
+    trainedAt: 'santuario',
+    cost: {bayas: 70, madera: 25, piedra: 0, polvo: 55},
+    trainTime: 5.2,
+    hp: 125,
+    attack: 17,
+    defense: 3,
+    range: 225,
+    speed: 108,
+    attackCooldown: 1.35,
+    vision: 315,
+    radius: 17,
+    spriteSize: 64,
+    eraRequired: 2,
+    bonusHint: 'Congela y ralentiza enemigos -40% (+50% vs Fuego)',
+    isRanged: true,
+    slowDuration: 2.8,
+  },
+  floramage: {
+    kind: 'floramage',
+    name: 'Floramage',
+    majorName: 'Floramage Major',
+    rexName: 'Floramage Rex',
+    omegaName: 'Floramage Omega',
+    apexName: 'Floramage Apex',
+    element: 'plant',
+    elementLabel: 'Planta',
+    role: 'Druida Sanador (Soporte)',
+    trainedAt: 'santuario',
+    cost: {bayas: 95, madera: 45, piedra: 0, polvo: 60},
+    trainTime: 5.5,
+    hp: 155,
+    attack: 11,
+    defense: 4,
+    range: 205,
+    speed: 106,
+    attackCooldown: 1.15,
+    vision: 310,
+    radius: 18,
+    spriteSize: 64,
+    eraRequired: 3,
+    bonusHint: 'Cura aliados heridos automáticamente en combate',
+    isRanged: true,
+    healPower: 22,
+  },
+  voltstriker: {
+    kind: 'voltstriker',
+    name: 'Voltstriker',
+    majorName: 'Voltstriker Major',
+    rexName: 'Voltstriker Rex',
+    omegaName: 'Voltstriker Omega',
+    apexName: 'Voltstriker Apex',
+    element: 'lightning',
+    elementLabel: 'Rayo',
+    role: 'Asesino Relámpago (Cadena)',
+    trainedAt: 'santuario',
+    cost: {bayas: 85, madera: 0, piedra: 25, polvo: 75},
+    trainTime: 5.0,
+    hp: 145,
+    attack: 22,
+    defense: 3,
+    range: 175,
+    speed: 158,
+    attackCooldown: 0.95,
+    vision: 360,
+    radius: 17,
+    spriteSize: 64,
+    eraRequired: 3,
+    bonusHint: 'Rayo en cadena que salta a 2 enemigos extra',
+    isRanged: true,
+    chainTargets: 2,
   },
   terralith: {
     kind: 'terralith',
     name: 'Terralith',
     majorName: 'Terralith',
     rexName: 'Terralith',
+    omegaName: 'Terralith Omega',
+    apexName: 'Terralith Apex',
     element: 'siege',
     elementLabel: 'Asedio',
     role: 'Coloso Demoledor (Era III)',
+    trainedAt: 'dojo',
     cost: {bayas: 110, madera: 0, piedra: 100, polvo: 85},
     trainTime: 7.2,
     hp: 360,
@@ -624,38 +960,75 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     spriteSize: 76,
     eraRequired: 3,
     bonusHint: '+150% daño vs Edificios',
+    isRanged: true,
+    buildingMultiplier: 2.5,
+  },
+  aetherion: {
+    kind: 'aetherion',
+    name: 'Aetherion',
+    majorName: 'Aetherion',
+    rexName: 'Aetherion',
+    omegaName: 'Aetherion Omega',
+    apexName: 'Aetherion Apex',
+    element: 'arcane',
+    elementLabel: 'Arcano',
+    role: 'Titán Elemental Supremo (Era V)',
+    trainedAt: 'santuario',
+    cost: {bayas: 200, madera: 90, piedra: 140, polvo: 190},
+    trainTime: 9.0,
+    hp: 620,
+    attack: 48,
+    defense: 12,
+    range: 255,
+    speed: 98,
+    attackCooldown: 1.45,
+    vision: 390,
+    radius: 28,
+    spriteSize: 82,
+    eraRequired: 5,
+    bonusHint: 'Titán con explosión arcana en área y +75% vs Edificios',
+    isRanged: true,
+    splashRadius: 95,
+    buildingMultiplier: 1.75,
   },
 };
 
 export interface BuildingSpec {
   kind: BuildingKind;
   name: string;
+  shortName: string;
   description: string;
   cost: ResourceCost;
   maxHp: number;
   radius: number;
   vision: number;
-  eraRequired: 1 | 2 | 3;
+  eraRequired: EraLevel;
   attackRange?: number;
   attackDamage?: number;
   attackCooldown?: number;
+  splashRadius?: number;
   popBonus?: number;
+  isDropoff?: boolean;
+  passiveIncome?: Partial<ResourceCost>;
 }
 
 export const BUILDING_SPECS: Record<BuildingKind, BuildingSpec> = {
   bastion: {
     kind: 'bastion',
     name: 'Bastión Principal',
+    shortName: 'Bastión',
     description: 'Entrena Brutos, cura aliados cercanos y avanza de Era.',
     cost: {bayas: 0, madera: 0, piedra: 0, polvo: 0},
     maxHp: 1200,
     radius: 64,
     vision: 410,
     eraRequired: 1,
+    isDropoff: true,
   },
   refugio: {
     kind: 'refugio',
     name: 'Refugio',
+    shortName: 'Refugio',
     description: 'Aumenta el límite de población en +5.',
     cost: {bayas: 0, madera: 65, piedra: 0, polvo: 0},
     maxHp: 360,
@@ -664,20 +1037,57 @@ export const BUILDING_SPECS: Record<BuildingKind, BuildingSpec> = {
     eraRequired: 1,
     popBonus: 5,
   },
+  almacen: {
+    kind: 'almacen',
+    name: 'Almacén Elemental',
+    shortName: 'Almacén',
+    description: 'Punto de entrega cercano para Brutos y genera +1.5/s Bayas y Madera.',
+    cost: {bayas: 0, madera: 95, piedra: 25, polvo: 0},
+    maxHp: 460,
+    radius: 40,
+    vision: 260,
+    eraRequired: 1,
+    isDropoff: true,
+    passiveIncome: {bayas: 1.5, madera: 1.5},
+  },
   dojo: {
     kind: 'dojo',
     name: 'Dojo Elemental',
-    description: 'Entrena criaturas elementales y asedio.',
+    shortName: 'Dojo',
+    description: 'Entrena infantería elemental, Pyroclast y coloso Terralith.',
     cost: {bayas: 0, madera: 120, piedra: 35, polvo: 0},
     maxHp: 640,
     radius: 52,
     vision: 290,
     eraRequired: 1,
   },
+  muralla: {
+    kind: 'muralla',
+    name: 'Muralla Rúnica',
+    shortName: 'Muralla',
+    description: 'Bastión defensivo de alta resistencia (950 PV) para frenar oleadas.',
+    cost: {bayas: 0, madera: 20, piedra: 55, polvo: 0},
+    maxHp: 950,
+    radius: 30,
+    vision: 190,
+    eraRequired: 2,
+  },
+  santuario: {
+    kind: 'santuario',
+    name: 'Santuario Arcano',
+    shortName: 'Santuario',
+    description: 'Entrena Cryomancer, Floramage, Voltstriker y el Titán Aetherion.',
+    cost: {bayas: 0, madera: 140, piedra: 90, polvo: 80},
+    maxHp: 680,
+    radius: 48,
+    vision: 330,
+    eraRequired: 2,
+  },
   laboratorio: {
     kind: 'laboratorio',
     name: 'Laboratorio Académico',
-    description: 'Investiga mejoras permanentes y evoluciones Major/Rex.',
+    shortName: 'Lab',
+    description: 'Investiga tecnologías y evoluciones Major, Rex, Omega y Apex.',
     cost: {bayas: 0, madera: 130, piedra: 80, polvo: 50},
     maxHp: 560,
     radius: 44,
@@ -687,7 +1097,8 @@ export const BUILDING_SPECS: Record<BuildingKind, BuildingSpec> = {
   torre: {
     kind: 'torre',
     name: 'Torre Energética',
-    description: 'Dispara rayos eléctricos a enemigos cercanos.',
+    shortName: 'Torre',
+    description: 'Dispara rayos eléctricos rápidos a enemigos cercanos.',
     cost: {bayas: 0, madera: 75, piedra: 90, polvo: 35},
     maxHp: 520,
     radius: 30,
@@ -697,37 +1108,78 @@ export const BUILDING_SPECS: Record<BuildingKind, BuildingSpec> = {
     attackDamage: 24,
     attackCooldown: 1.05,
   },
+  torre_infernal: {
+    kind: 'torre_infernal',
+    name: 'Torre Infernal',
+    shortName: 'T. Infernal',
+    description: 'Cañón de magma de largo alcance con daño explosivo en área.',
+    cost: {bayas: 0, madera: 110, piedra: 140, polvo: 95},
+    maxHp: 740,
+    radius: 34,
+    vision: 410,
+    eraRequired: 4,
+    attackRange: 365,
+    attackDamage: 38,
+    attackCooldown: 1.75,
+    splashRadius: 82,
+  },
+  obelisco: {
+    kind: 'obelisco',
+    name: 'Obelisco Solar',
+    shortName: 'Obelisco',
+    description: 'Maravilla: genera +4/s Polvo y Piedra, revela gran área y da +15% ATQ global.',
+    cost: {bayas: 120, madera: 220, piedra: 260, polvo: 240},
+    maxHp: 1400,
+    radius: 48,
+    vision: 540,
+    eraRequired: 5,
+    passiveIncome: {piedra: 4.0, polvo: 4.0},
+  },
 };
 
 export interface EraSpec {
-  era: 1 | 2 | 3;
+  era: EraLevel;
   roman: string;
   name: string;
   cost: ResourceCost;
   unlockSummary: string;
 }
 
-export const ERA_SPECS: Record<1 | 2 | 3, EraSpec> = {
+export const ERA_SPECS: Record<EraLevel, EraSpec> = {
   1: {
     era: 1,
     roman: 'I',
     name: 'Pueblo Inicial',
     cost: {bayas: 0, madera: 0, piedra: 0, polvo: 0},
-    unlockSummary: 'Refugio, Dojo y criaturas base',
+    unlockSummary: 'Refugio, Almacén, Dojo y criaturas base',
   },
   2: {
     era: 2,
     roman: 'II',
     name: 'Era de los Desafíos',
     cost: {bayas: 240, madera: 0, piedra: 0, polvo: 160},
-    unlockSummary: 'Laboratorio, Torre Energética y Evolución Major',
+    unlockSummary: 'Laboratorio, Santuario, Muralla, Torre, Pyroclast, Cryomancer y Major',
   },
   3: {
     era: 3,
     roman: 'III',
     name: 'Gran Torneo',
     cost: {bayas: 380, madera: 0, piedra: 180, polvo: 280},
-    unlockSummary: 'Evolución Rex final y Coloso Terralith',
+    unlockSummary: 'Evolución Rex, Floramage, Voltstriker y Coloso Terralith',
+  },
+  4: {
+    era: 4,
+    roman: 'IV',
+    name: 'Era de los Titanes',
+    cost: {bayas: 520, madera: 260, piedra: 300, polvo: 420},
+    unlockSummary: 'Evolución Omega, Torre Infernal y mejoras de combate II',
+  },
+  5: {
+    era: 5,
+    roman: 'V',
+    name: 'Ascensión Elemental',
+    cost: {bayas: 750, madera: 350, piedra: 450, polvo: 650},
+    unlockSummary: 'Evolución Apex suprema, Obelisco Solar y Titán Aetherion',
   },
 };
 
@@ -737,7 +1189,7 @@ export interface UpgradeSpec {
   shortLabel: string;
   description: string;
   cost: ResourceCost;
-  eraRequired: 2 | 3;
+  eraRequired: EraLevel;
   requires?: UpgradeId;
 }
 
@@ -750,6 +1202,15 @@ export const UPGRADE_SPECS: Record<UpgradeId, UpgradeSpec> = {
     cost: {bayas: 90, madera: 0, piedra: 0, polvo: 90},
     eraRequired: 2,
   },
+  attack_up_2: {
+    id: 'attack_up_2',
+    name: 'Furia Elemental II',
+    shortLabel: '+25% ATQ II',
+    description: '+25% ataque adicional a todas tus criaturas.',
+    cost: {bayas: 180, madera: 0, piedra: 100, polvo: 190},
+    eraRequired: 4,
+    requires: 'attack_up',
+  },
   defense_up: {
     id: 'defense_up',
     name: 'Coraza Rúnica',
@@ -757,6 +1218,15 @@ export const UPGRADE_SPECS: Record<UpgradeId, UpgradeSpec> = {
     description: '+20% defensa y resistencia a tus criaturas.',
     cost: {bayas: 0, madera: 90, piedra: 60, polvo: 80},
     eraRequired: 2,
+  },
+  defense_up_2: {
+    id: 'defense_up_2',
+    name: 'Égida Titánica II',
+    shortLabel: '+25% DEF II',
+    description: '+25% defensa y +15% PV máximos a tus criaturas.',
+    cost: {bayas: 0, madera: 170, piedra: 160, polvo: 160},
+    eraRequired: 4,
+    requires: 'defense_up',
   },
   gather_up: {
     id: 'gather_up',
@@ -766,11 +1236,27 @@ export const UPGRADE_SPECS: Record<UpgradeId, UpgradeSpec> = {
     cost: {bayas: 75, madera: 75, piedra: 0, polvo: 0},
     eraRequired: 2,
   },
+  swift_march: {
+    id: 'swift_march',
+    name: 'Vientos de Guerra',
+    shortLabel: '+18% VEL',
+    description: '+18% velocidad de movimiento y entrenamiento más rápido.',
+    cost: {bayas: 120, madera: 80, piedra: 0, polvo: 110},
+    eraRequired: 3,
+  },
+  fortify_walls: {
+    id: 'fortify_walls',
+    name: 'Arquitectura Rúnica',
+    shortLabel: '+35% ESTRUCT',
+    description: '+35% PV a todos tus edificios y +25% daño en torres.',
+    cost: {bayas: 0, madera: 130, piedra: 150, polvo: 90},
+    eraRequired: 3,
+  },
   evo_major: {
     id: 'evo_major',
     name: 'Evolución Major',
     shortLabel: 'EVO MAJOR',
-    description: 'Evoluciona Draconis, Aquarius y Botanicus a forma Major (+35% PV, +30% ATQ).',
+    description: 'Evoluciona tus criaturas elementales a forma Major (+35% PV, +30% ATQ).',
     cost: {bayas: 150, madera: 0, piedra: 0, polvo: 140},
     eraRequired: 2,
   },
@@ -778,10 +1264,28 @@ export const UPGRADE_SPECS: Record<UpgradeId, UpgradeSpec> = {
     id: 'evo_rex',
     name: 'Evolución Rex',
     shortLabel: 'EVO REX',
-    description: 'Forma suprema Rex con nuevo aspecto (+75% PV, +65% ATQ).',
+    description: 'Forma Rex (+75% PV, +65% ATQ) con nuevos sprites evolucionados.',
     cost: {bayas: 220, madera: 0, piedra: 60, polvo: 220},
     eraRequired: 3,
     requires: 'evo_major',
+  },
+  evo_omega: {
+    id: 'evo_omega',
+    name: 'Evolución Omega',
+    shortLabel: 'EVO OMEGA',
+    description: 'Forma Omega (+125% PV, +110% ATQ) con aura arcana para todo el ejército.',
+    cost: {bayas: 320, madera: 120, piedra: 140, polvo: 340},
+    eraRequired: 4,
+    requires: 'evo_rex',
+  },
+  evo_apex: {
+    id: 'evo_apex',
+    name: 'Evolución Apex',
+    shortLabel: 'EVO APEX',
+    description: 'Ascensión final Apex (+185% PV, +160% ATQ) con corona de energía suprema.',
+    cost: {bayas: 460, madera: 180, piedra: 220, polvo: 520},
+    eraRequired: 5,
+    requires: 'evo_omega',
   },
 };
 

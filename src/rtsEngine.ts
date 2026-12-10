@@ -1,14 +1,18 @@
 import {
   BASTION_HEAL_RADIUS,
   BASTION_HEAL_RATE,
+  BiomeId,
   BUILDING_CONSTRUCTION_RATE,
   BUILDING_SPECS,
   BuildingKind,
   ElementType,
   ERA_SPECS,
+  EraLevel,
   Faction,
   FOG_CELL_SIZE,
   getConfig,
+  getLevelSpec,
+  LEVEL_SPECS,
   RESOURCE_LABELS,
   ResourceCost,
   ResourceType,
@@ -20,6 +24,11 @@ import {
   WORKER_CARRY_CAPACITY,
   WORKER_GATHER_DURATION,
 } from './constants';
+import {
+  drawProceduralBuilding,
+  drawProceduralUnit,
+  isProceduralUnitKind,
+} from './ProceduralPixelArt';
 import {
   RTSBuilding,
   RTSUnit,
@@ -217,12 +226,22 @@ export function getElementalMultiplier(
   attacker: ElementType,
   defender: ElementType,
   isTargetBuilding: boolean,
+  customBuildingMult?: number,
 ): {mult: number; label: string | null} {
-  if (isTargetBuilding && attacker === 'siege') {
-    return {
-      mult: getConfig('siegeBuildingMultiplier'),
-      label: 'ASEDIO +150%!',
-    };
+  if (isTargetBuilding) {
+    if (customBuildingMult && customBuildingMult > 1) {
+      const pct = Math.round((customBuildingMult - 1) * 100);
+      return {
+        mult: customBuildingMult,
+        label: attacker === 'siege' ? `ASEDIO +${pct}%!` : `TITÁN +${pct}%!`,
+      };
+    }
+    if (attacker === 'siege') {
+      return {
+        mult: getConfig('siegeBuildingMultiplier'),
+        label: 'ASEDIO +150%!',
+      };
+    }
   }
   const bonus = getConfig('elementalBonusMultiplier');
   if (
@@ -240,36 +259,74 @@ function nextId(world: RTSWorld, prefix: string): string {
   return `${prefix}_${world.nextEntityId}`;
 }
 
-function getEvoStageForUnit(world: RTSWorld, faction: Faction, kind: UnitKind): 0 | 1 | 2 {
-  if (kind !== 'draconis' && kind !== 'aquarius' && kind !== 'botanicus') {
+export function getEvoStageForUnit(
+  world: RTSWorld,
+  faction: Faction,
+  kind: UnitKind,
+): 0 | 1 | 2 | 3 | 4 {
+  if (kind === 'bruto') return 0;
+  const up = world.factions[faction].upgrades;
+  if (kind === 'terralith' || kind === 'aetherion') {
+    if (up.evo_apex) return 4;
+    if (up.evo_omega) return 3;
     return 0;
   }
-  const up = world.factions[faction].upgrades;
+  if (up.evo_apex) return 4;
+  if (up.evo_omega) return 3;
   if (up.evo_rex) return 2;
   if (up.evo_major) return 1;
   return 0;
+}
+
+export function getUnitDisplayName(kind: UnitKind, evoStage: 0 | 1 | 2 | 3 | 4): string {
+  const spec = UNIT_SPECS[kind];
+  if (evoStage === 4) return spec.apexName;
+  if (evoStage === 3) return spec.omegaName;
+  if (evoStage === 2) return spec.rexName;
+  if (evoStage === 1) return spec.majorName;
+  return spec.name;
 }
 
 export function computeUnitStats(
   world: RTSWorld,
   faction: Faction,
   kind: UnitKind,
-  evoStage: 0 | 1 | 2,
+  evoStage: 0 | 1 | 2 | 3 | 4,
   assistOn: boolean,
 ): {maxHp: number; attack: number; defense: number; speed: number} {
   const spec = UNIT_SPECS[kind];
   const up = world.factions[faction].upgrades;
-  const hpEvo = evoStage === 2 ? 1.75 : evoStage === 1 ? 1.35 : 1.0;
-  const atkEvo = evoStage === 2 ? 1.65 : evoStage === 1 ? 1.3 : 1.0;
-  const atkBonus = up.attack_up ? 1.2 : 1.0;
-  const defBonus = up.defense_up ? 1.2 : 1.0;
+  const hpEvo =
+    evoStage === 4
+      ? 2.85
+      : evoStage === 3
+        ? 2.25
+        : evoStage === 2
+          ? 1.75
+          : evoStage === 1
+            ? 1.35
+            : 1.0;
+  const atkEvo =
+    evoStage === 4
+      ? 2.6
+      : evoStage === 3
+        ? 2.1
+        : evoStage === 2
+          ? 1.65
+          : evoStage === 1
+            ? 1.3
+            : 1.0;
+  const atkBonus = (up.attack_up ? 1.2 : 1.0) * (up.attack_up_2 ? 1.25 : 1.0);
+  const defBonus = (up.defense_up ? 1.2 : 1.0) * (up.defense_up_2 ? 1.25 : 1.0);
+  const hpTechBonus = up.defense_up_2 ? 1.15 : 1.0;
+  const speedTechBonus = up.swift_march ? 1.18 : 1.0;
   const assistScale = assistOn && faction === 'red' ? 0.85 : 1.0;
 
   return {
-    maxHp: Math.round(spec.hp * hpEvo * assistScale),
+    maxHp: Math.round(spec.hp * hpEvo * hpTechBonus * assistScale),
     attack: Math.round(spec.attack * atkEvo * atkBonus * assistScale),
     defense: Math.round((spec.defense + evoStage * 2) * defBonus),
-    speed: spec.speed * getConfig('unitSpeedMultiplier'),
+    speed: spec.speed * getConfig('unitSpeedMultiplier') * speedTechBonus,
   };
 }
 
@@ -315,6 +372,7 @@ export function spawnUnit(
     attackAnimTimer: 0,
     hitFlashTimer: 0,
     healEffectTimer: 0,
+    slowTimer: 0,
     animState: {currentAction: 'idle', currentFrame: 0, timer: 0},
     bobPhase: Math.random() * Math.PI * 2,
   };
@@ -332,7 +390,9 @@ export function spawnBuilding(
   underConstruction: boolean,
 ): RTSBuilding {
   const spec = BUILDING_SPECS[kind];
-  const maxHp = kind === 'bastion' ? getConfig('bastionMaxHp') : spec.maxHp;
+  const fortifyMult = world.factions[faction].upgrades.fortify_walls ? 1.35 : 1.0;
+  const baseMaxHp = kind === 'bastion' ? getConfig('bastionMaxHp') : spec.maxHp;
+  const maxHp = Math.round(baseMaxHp * fortifyMult);
   const rallyOffsetX = faction === 'blue' ? 95 : -95;
   const rallyOffsetY = faction === 'blue' ? -60 : 60;
   const b: RTSBuilding = {
@@ -367,22 +427,35 @@ export function spawnBuilding(
 export function createInitialWorld(
   viewportW: number,
   viewportH: number,
+  level = 1,
 ): RTSWorld {
-  const width = getConfig('worldWidth');
-  const height = getConfig('worldHeight');
-  const startRes = getConfig('startingResources');
+  const levelSpec = getLevelSpec(level);
+  const width = levelSpec.worldWidth;
+  const height = levelSpec.worldHeight;
+  const startRes = getConfig('startingResources') + levelSpec.playerStartBonus;
+  const redStartRes =
+    getConfig('startingResources') + (levelSpec.level - 1) * 85;
   const fogCols = Math.ceil(width / FOG_CELL_SIZE);
   const fogRows = Math.ceil(height / FOG_CELL_SIZE);
 
   const emptyUpgrades = (): Record<UpgradeId, boolean> => ({
     attack_up: false,
+    attack_up_2: false,
     defense_up: false,
+    defense_up_2: false,
     gather_up: false,
+    swift_march: false,
+    fortify_walls: false,
     evo_major: false,
     evo_rex: false,
+    evo_omega: false,
+    evo_apex: false,
   });
 
   const world: RTSWorld = {
+    level: levelSpec.level,
+    levelName: levelSpec.name,
+    biome: levelSpec.biome,
     width,
     height,
     time: 0,
@@ -411,12 +484,12 @@ export function createInitialWorld(
       },
       red: {
         resources: {
-          bayas: startRes,
-          madera: startRes,
-          piedra: Math.round(startRes * 0.55),
-          polvo: Math.round(startRes * 0.55),
+          bayas: redStartRes,
+          madera: redStartRes,
+          piedra: Math.round(redStartRes * 0.65),
+          polvo: Math.round(redStartRes * 0.65),
         },
-        era: 1,
+        era: levelSpec.aiStartingEra,
         upgrades: emptyUpgrades(),
         unitsCreated: 0,
         enemiesDefeated: 0,
@@ -426,9 +499,9 @@ export function createInitialWorld(
     },
     ai: {
       thinkTimer: 1.5,
-      waveTimer: 32,
+      waveTimer: Math.max(22, 34 - (levelSpec.level - 1) * 2.5),
       waveCount: 0,
-      eraTimer: 95,
+      eraTimer: Math.max(70, 95 - (levelSpec.level - 1) * 6),
       defendTargetId: null,
     },
     selectedUnitIds: [],
@@ -446,7 +519,7 @@ export function createInitialWorld(
     outcome: 'none',
     nextEntityId: 1,
     statusBanner: {
-      text: 'ERA I: PUEBLO INICIAL — ¡Recolecta recursos y construye un Dojo!',
+      text: `NIVEL ${levelSpec.level}: ${levelSpec.name.toUpperCase()} — ¡Expande tu imperio hasta Era V!`,
       color: THEME.gold,
       timer: 5.5,
     },
@@ -467,11 +540,49 @@ export function createInitialWorld(
   // --- RED BASE (Northeast) ---
   const redBx = width - 370;
   const redBy = 370;
-  spawnBuilding(world, 'red', 'bastion', redBx, redBy, false);
+  const redBastion = spawnBuilding(world, 'red', 'bastion', redBx, redBy, false);
+  redBastion.maxHp = levelSpec.enemyBastionHp;
+  redBastion.hp = levelSpec.enemyBastionHp;
+
   const r1 = spawnUnit(world, 'red', 'bruto', redBx - 95, redBy - 25);
   const r2 = spawnUnit(world, 'red', 'bruto', redBx - 55, redBy - 85);
   const r3 = spawnUnit(world, 'red', 'bruto', redBx + 85, redBy - 45);
-  spawnUnit(world, 'red', 'draconis', redBx - 130, redBy + 70);
+
+  // Spawn level-specific enemy starting fortifications & buildings
+  const buildingOffsets: Array<[number, number]> = [
+    [-210, 150],
+    [-250, 30],
+    [-110, 230],
+    [-290, 165],
+    [-165, 290],
+    [-335, 95],
+    [-265, 250],
+    [-320, 200],
+  ];
+  levelSpec.enemyStartingBuildings.forEach((bKind, idx) => {
+    const [ox, oy] = buildingOffsets[idx % buildingOffsets.length];
+    spawnBuilding(
+      world,
+      'red',
+      bKind,
+      clamp(redBx + ox, 120, width - 120),
+      clamp(redBy + oy, 120, height - 120),
+      false,
+    );
+  });
+
+  // Spawn level-specific enemy garrison
+  levelSpec.enemyStartingArmy.forEach((uKind, idx) => {
+    const angle = (idx / Math.max(1, levelSpec.enemyStartingArmy.length)) * Math.PI * 0.9 + Math.PI * 0.55;
+    const dist = 145 + (idx % 2) * 38;
+    spawnUnit(
+      world,
+      'red',
+      uKind,
+      redBx + Math.cos(angle) * dist,
+      redBy + Math.sin(angle) * dist,
+    );
+  });
 
   // --- RESOURCE CLUSTERS ---
   const addNode = (type: ResourceType, x: number, y: number, amount: number) => {
@@ -591,6 +702,7 @@ export function createInitialWorld(
 export function createTerrainCanvas(
   worldWidth: number,
   worldHeight: number,
+  biome: BiomeId = 'meadow',
 ): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = worldWidth;
@@ -598,29 +710,33 @@ export function createTerrainCanvas(
   const ctx = c.getContext('2d');
   if (!ctx) return c;
 
-  // Base meadow
-  ctx.fillStyle = THEME.grassBase;
+  const palette =
+    Object.values(LEVEL_SPECS).find((l) => l.biome === biome)?.palette ??
+    LEVEL_SPECS[1].palette;
+
+  // Base terrain
+  ctx.fillStyle = palette.grassBase;
   ctx.fillRect(0, 0, worldWidth, worldHeight);
 
-  // Deterministic pseudo-random for crisp pixel-art grass patches
-  let seed = 421337;
+  // Deterministic pseudo-random for crisp pixel-art terrain patches
+  let seed = 421337 + biome.charCodeAt(0) * 997;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 
-  // Large mottled meadow regions
-  for (let i = 0; i < 240; i++) {
+  // Large mottled biome regions
+  for (let i = 0; i < 260; i++) {
     const px = Math.floor(rand() * worldWidth);
     const py = Math.floor(rand() * worldHeight);
     const rx = 45 + Math.floor(rand() * 115);
     const ry = 35 + Math.floor(rand() * 85);
     ctx.fillStyle =
       i % 3 === 0
-        ? THEME.grassMid
+        ? palette.grassMid
         : i % 3 === 1
-          ? THEME.grassShade
-          : THEME.grassLight;
+          ? palette.grassShade
+          : palette.grassLight;
     ctx.globalAlpha = 0.28;
     ctx.beginPath();
     ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
@@ -643,7 +759,7 @@ export function createTerrainCanvas(
       const wobble = Math.sin(t * Math.PI * 3) * 28;
       const rx = x1 + (x2 - x1) * t + wobble * 0.5;
       const ry = y1 + (y2 - y1) * t - wobble * 0.5;
-      ctx.fillStyle = THEME.dirtEdge;
+      ctx.fillStyle = palette.dirtEdge;
       ctx.beginPath();
       ctx.ellipse(rx, ry, roadWidth * 0.62, roadWidth * 0.46, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -653,7 +769,7 @@ export function createTerrainCanvas(
       const wobble = Math.sin(t * Math.PI * 3) * 28;
       const rx = x1 + (x2 - x1) * t + wobble * 0.5;
       const ry = y1 + (y2 - y1) * t - wobble * 0.5;
-      ctx.fillStyle = THEME.dirtRoad;
+      ctx.fillStyle = palette.dirtRoad;
       ctx.beginPath();
       ctx.ellipse(rx, ry, roadWidth * 0.48, roadWidth * 0.35, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -687,21 +803,32 @@ export function createTerrainCanvas(
   drawBasePlaza(370, worldHeight - 370, 'rgba(56, 189, 248, 0.45)');
   drawBasePlaza(worldWidth - 370, 370, 'rgba(248, 113, 113, 0.45)');
 
-  // Crisp pixel grass tufts & tiny wildflowers
+  // Crisp pixel grass tufts & biome accents
   for (let i = 0; i < 1600; i++) {
     const tx = Math.floor(rand() * worldWidth);
     const ty = Math.floor(rand() * worldHeight);
-    ctx.fillStyle = rand() > 0.5 ? '#355c27' : '#73ab50';
+    ctx.fillStyle = rand() > 0.5 ? palette.grassShade : palette.grassLight;
     ctx.fillRect(tx, ty, 4, 4);
     ctx.fillRect(tx + 4, ty - 4, 3, 4);
     if (i % 14 === 0) {
-      ctx.fillStyle = i % 28 === 0 ? '#fef08a' : '#fda4af';
+      ctx.fillStyle =
+        biome === 'ash'
+          ? '#fb923c'
+          : biome === 'swamp'
+            ? '#67e8f9'
+            : biome === 'storm'
+              ? '#fde047'
+              : biome === 'eclipse'
+                ? '#c084fc'
+                : i % 28 === 0
+                  ? '#fef08a'
+                  : '#fda4af';
       ctx.fillRect(tx + 2, ty - 2, 4, 4);
     }
   }
 
   // Decorative map border frame
-  ctx.strokeStyle = '#253b1c';
+  ctx.strokeStyle = palette.border;
   ctx.lineWidth = 24;
   ctx.strokeRect(12, 12, worldWidth - 24, worldHeight - 24);
 
@@ -1022,8 +1149,11 @@ export function queueUnitTraining(
     return false;
   }
 
+  const trainTime = fState.upgrades.swift_march
+    ? spec.trainTime * 0.85
+    : spec.trainTime;
   spendResources(fState.resources, spec.cost);
-  b.queue.push({kind, remaining: spec.trainTime, total: spec.trainTime});
+  b.queue.push({kind, remaining: trainTime, total: trainTime});
   if (faction === 'blue') {
     gameAudio.playConfirmSelect();
   }
@@ -1035,8 +1165,8 @@ export function advanceFactionEra(
   faction: Faction,
 ): boolean {
   const fState = world.factions[faction];
-  if (fState.era >= 3) return false;
-  const nextEra = (fState.era + 1) as 2 | 3;
+  if (fState.era >= 5) return false;
+  const nextEra = (fState.era + 1) as EraLevel;
   const spec = ERA_SPECS[nextEra];
   if (!canAfford(fState.resources, spec.cost)) {
     if (faction === 'blue') {
@@ -1069,7 +1199,7 @@ export function advanceFactionEra(
   }
 
   if (faction === 'blue') {
-    world.score += nextEra === 2 ? 300 : 600;
+    world.score += nextEra * 180;
     gameAudio.playLevelUpStinger();
     world.statusBanner = {
       text: `¡AVANCE A ERA ${spec.roman}: ${spec.name.toUpperCase()}! (${spec.unlockSummary})`,
@@ -1097,7 +1227,7 @@ export function researchFactionUpgrade(
     if (faction === 'blue') {
       gameAudio.playErrorBuzz();
       world.statusBanner = {
-        text: 'Investiga primero Evolución Major.',
+        text: `Investiga primero ${UPGRADE_SPECS[spec.requires].name}.`,
         color: THEME.gold,
         timer: 3,
       };
@@ -1131,16 +1261,36 @@ export function researchFactionUpgrade(
     u.hp = Math.min(u.maxHp, u.hp + Math.max(0, stats.maxHp - prevMax));
     u.attack = stats.attack;
     u.defense = stats.defense;
+    u.speed = stats.speed;
     if (evoChanged) {
-      emitParticles(world, u.x, u.y - 14, THEME.goldLight, 18, 100, 5, 0.75);
-      addFloatingText(
-        world,
-        u.x,
-        u.y - 32,
-        newEvo === 2 ? '¡EVOLUCIÓN REX!' : '¡EVOLUCIÓN MAJOR!',
-        THEME.goldLight,
-        1.15,
-      );
+      const evoLabel =
+        newEvo === 4
+          ? '¡EVOLUCIÓN APEX!'
+          : newEvo === 3
+            ? '¡EVOLUCIÓN OMEGA!'
+            : newEvo === 2
+              ? '¡EVOLUCIÓN REX!'
+              : '¡EVOLUCIÓN MAJOR!';
+      const evoColor =
+        newEvo === 4
+          ? '#f0abfc'
+          : newEvo === 3
+            ? '#67e8f9'
+            : THEME.goldLight;
+      emitParticles(world, u.x, u.y - 14, evoColor, 18, 100, 5, 0.75);
+      addFloatingText(world, u.x, u.y - 32, evoLabel, evoColor, 1.15);
+    }
+  }
+
+  // Apply building fortification retroactively
+  if (upgradeId === 'fortify_walls') {
+    for (const b of world.buildings) {
+      if (b.faction !== faction) continue;
+      const bonus = Math.round(b.maxHp * 0.35);
+      b.maxHp += bonus;
+      if (!b.underConstruction) {
+        b.hp = Math.min(b.maxHp, b.hp + bonus);
+      }
     }
   }
 
@@ -1450,6 +1600,25 @@ function updateBuildings(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     }
 
+    // Passive income for Almacén Elemental and Obelisco Solar
+    const bSpec = BUILDING_SPECS[b.kind];
+    if (bSpec.passiveIncome) {
+      const fRes = world.factions[b.faction].resources;
+      if (bSpec.passiveIncome.bayas) fRes.bayas += bSpec.passiveIncome.bayas * dt;
+      if (bSpec.passiveIncome.madera) fRes.madera += bSpec.passiveIncome.madera * dt;
+      if (bSpec.passiveIncome.piedra) fRes.piedra += bSpec.passiveIncome.piedra * dt;
+      if (bSpec.passiveIncome.polvo) fRes.polvo += bSpec.passiveIncome.polvo * dt;
+    }
+
+    // Obelisco Solar global gentle regeneration aura
+    if (b.kind === 'obelisco') {
+      for (const u of world.units) {
+        if (u.faction === b.faction && u.hp < u.maxHp) {
+          u.hp = Math.min(u.maxHp, u.hp + 2.5 * dt);
+        }
+      }
+    }
+
     // Bastion Healing Aura
     if (b.kind === 'bastion') {
       for (const u of world.units) {
@@ -1466,9 +1635,9 @@ function updateBuildings(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     }
 
-    // Torre Energética automated lightning defense
-    if (b.kind === 'torre') {
-      const spec = BUILDING_SPECS.torre;
+    // Torre Energética & Torre Infernal automated defense
+    if (b.kind === 'torre' || b.kind === 'torre_infernal') {
+      const spec = BUILDING_SPECS[b.kind];
       b.attackTimer = Math.max(0, b.attackTimer - dt);
       if (b.attackTimer <= 0 && spec.attackRange && spec.attackDamage) {
         let target: RTSUnit | null = null;
@@ -1483,22 +1652,27 @@ function updateBuildings(world: RTSWorld, dt: number, assistOn: boolean) {
         }
         if (target) {
           b.attackTimer = spec.attackCooldown ?? 1.05;
+          const towerDmgMult = world.factions[b.faction].upgrades.fortify_walls
+            ? 1.25
+            : 1.0;
+          const isInfernal = b.kind === 'torre_infernal';
           world.projectiles.push({
             id: nextId(world, 'p'),
             faction: b.faction,
-            element: 'lightning',
+            element: isInfernal ? 'fire' : 'lightning',
             x: b.x,
-            y: b.y - 44,
+            y: b.y - (isInfernal ? 66 : 44),
             startX: b.x,
-            startY: b.y - 44,
+            startY: b.y - (isInfernal ? 66 : 44),
             targetX: target.x,
             targetY: target.y - 10,
             targetId: target.id,
-            speed: 580,
-            damage: spec.attackDamage,
+            speed: isInfernal ? 390 : 580,
+            damage: Math.round(spec.attackDamage * towerDmgMult),
             isSiege: false,
-            life: 0.9,
-            maxLife: 0.9,
+            splashRadius: spec.splashRadius,
+            life: 1.2,
+            maxLife: 1.2,
           });
           if (b.faction === 'blue' || getFogStateAt(world, b.x, b.y) === 2) {
             gameAudio.playArcadeLaser();
@@ -1521,13 +1695,68 @@ function updateUnits(
     u.attackTimer = Math.max(0, u.attackTimer - dt);
     u.attackAnimTimer = Math.max(0, u.attackAnimTimer - dt);
     u.hitFlashTimer = Math.max(0, u.hitFlashTimer - dt);
+    u.slowTimer = Math.max(0, u.slowTimer - dt);
     u.vx = 0;
     u.vy = 0;
 
+    const effSpeed = u.slowTimer > 0 ? u.speed * 0.6 : u.speed;
     let desiredAction: 'idle' | 'move' | 'attack' = 'idle';
 
+    // Floramage auto-heals nearby wounded allies when idle
+    if (u.kind === 'floramage' && u.order === 'idle') {
+      const spec = UNIT_SPECS.floramage;
+      let wounded: RTSUnit | null = null;
+      let lowestRatio = 0.96;
+      for (const ally of world.units) {
+        if (ally.faction !== u.faction || ally.id === u.id) continue;
+        if (ally.hp >= ally.maxHp) continue;
+        const d = Math.hypot(ally.x - u.x, ally.y - u.y);
+        if (d <= u.range + 95) {
+          const r = ally.hp / Math.max(1, ally.maxHp);
+          if (r < lowestRatio) {
+            lowestRatio = r;
+            wounded = ally;
+          }
+        }
+      }
+      if (wounded) {
+        const d = Math.hypot(wounded.x - u.x, wounded.y - u.y);
+        if (d > u.range) {
+          u.vx = ((wounded.x - u.x) / d) * effSpeed;
+          u.vy = ((wounded.y - u.y) / d) * effSpeed;
+          desiredAction = 'move';
+        } else if (u.attackTimer <= 0) {
+          u.facingRight = wounded.x >= u.x;
+          u.attackTimer = spec.attackCooldown;
+          u.attackAnimTimer = 0.42;
+          desiredAction = 'attack';
+          const healAmt = Math.round(
+            (spec.healPower ?? 20) * (1 + u.evoStage * 0.3),
+          );
+          world.projectiles.push({
+            id: nextId(world, 'p'),
+            faction: u.faction,
+            element: 'plant',
+            x: u.x,
+            y: u.y - 16,
+            startX: u.x,
+            startY: u.y - 16,
+            targetX: wounded.x,
+            targetY: wounded.y - 10,
+            targetId: wounded.id,
+            speed: 410,
+            damage: healAmt,
+            isSiege: false,
+            isHeal: true,
+            life: 1.2,
+            maxLife: 1.2,
+          });
+        }
+      }
+    }
+
     // Auto-acquire nearby enemies when idle (combat units)
-    if (u.order === 'idle' && u.kind !== 'bruto') {
+    if (u.order === 'idle' && u.kind !== 'bruto' && desiredAction === 'idle') {
       const aggroRange = Math.max(220, u.range + 95);
       const nearestEnemy = findNearestHostile(world, u.faction, u.x, u.y, aggroRange);
       if (nearestEnemy) {
@@ -1544,8 +1773,8 @@ function updateUnits(
       if (dist <= 12) {
         u.order = 'idle';
       } else {
-        u.vx = (dx / dist) * u.speed;
-        u.vy = (dy / dist) * u.speed;
+        u.vx = (dx / dist) * effSpeed;
+        u.vy = (dy / dist) * effSpeed;
         desiredAction = 'move';
       }
     } else if (u.order === 'gather' && u.kind === 'bruto') {
@@ -1559,8 +1788,8 @@ function updateUnits(
         const dist = Math.hypot(res.x - u.x, res.y - u.y);
         const reach = res.radius + u.radius + 14;
         if (dist > reach) {
-          u.vx = ((res.x - u.x) / dist) * u.speed;
-          u.vy = ((res.y - u.y) / dist) * u.speed;
+          u.vx = ((res.x - u.x) / dist) * effSpeed;
+          u.vy = ((res.y - u.y) / dist) * effSpeed;
           desiredAction = 'move';
         } else {
           u.facingRight = res.x >= u.x;
@@ -1592,17 +1821,30 @@ function updateUnits(
         }
       }
     } else if (u.order === 'return' && u.kind === 'bruto') {
-      const bastion = world.buildings.find(
-        (b) => b.faction === u.faction && b.kind === 'bastion',
-      );
-      if (!bastion) {
+      // Find nearest completed dropoff building (Bastión Principal or Almacén Elemental)
+      let dropoff: RTSBuilding | null = null;
+      let bestDropD = Infinity;
+      for (const b of world.buildings) {
+        if (
+          b.faction === u.faction &&
+          !b.underConstruction &&
+          BUILDING_SPECS[b.kind].isDropoff
+        ) {
+          const d = Math.hypot(b.x - u.x, b.y - u.y);
+          if (d < bestDropD) {
+            bestDropD = d;
+            dropoff = b;
+          }
+        }
+      }
+      if (!dropoff) {
         u.order = 'idle';
       } else {
-        const dist = Math.hypot(bastion.x - u.x, bastion.y - u.y);
-        const reach = bastion.radius + u.radius + 18;
+        const dist = Math.hypot(dropoff.x - u.x, dropoff.y - u.y);
+        const reach = dropoff.radius + u.radius + 18;
         if (dist > reach) {
-          u.vx = ((bastion.x - u.x) / dist) * u.speed;
-          u.vy = ((bastion.y - u.y) / dist) * u.speed;
+          u.vx = ((dropoff.x - u.x) / dist) * effSpeed;
+          u.vy = ((dropoff.y - u.y) / dist) * effSpeed;
           desiredAction = 'move';
         } else {
           if (u.carryType && u.carryAmount > 0) {
@@ -1611,8 +1853,8 @@ function updateUnits(
               world.score += Math.round(u.carryAmount * 0.5);
               addFloatingText(
                 world,
-                bastion.x + (Math.random() - 0.5) * 35,
-                bastion.y - 45,
+                dropoff.x + (Math.random() - 0.5) * 35,
+                dropoff.y - 45,
                 `+${u.carryAmount} ${RESOURCE_LABELS[u.carryType].short}`,
                 RESOURCE_LABELS[u.carryType].color,
                 0.85,
@@ -1640,8 +1882,8 @@ function updateUnits(
         const dist = Math.hypot(b.x - u.x, b.y - u.y);
         const reach = b.radius + u.radius + 18;
         if (dist > reach) {
-          u.vx = ((b.x - u.x) / dist) * u.speed;
-          u.vy = ((b.y - u.y) / dist) * u.speed;
+          u.vx = ((b.x - u.x) / dist) * effSpeed;
+          u.vy = ((b.y - u.y) / dist) * effSpeed;
           desiredAction = 'move';
         } else {
           u.facingRight = b.x >= u.x;
@@ -1701,8 +1943,8 @@ function updateUnits(
         const dist = Math.hypot(tx - u.x, ty - u.y);
         const effRange = u.range + tRadius;
         if (dist > effRange) {
-          u.vx = ((tx - u.x) / dist) * u.speed;
-          u.vy = ((ty - u.y) / dist) * u.speed;
+          u.vx = ((tx - u.x) / dist) * effSpeed;
+          u.vy = ((ty - u.y) / dist) * effSpeed;
           desiredAction = 'move';
         } else {
           u.facingRight = tx >= u.x;
@@ -1765,7 +2007,7 @@ function updateUnits(
 
     // Advance sprite animation state
     const rendererKey =
-      u.evoStage === 2 &&
+      u.evoStage >= 2 &&
       (u.kind === 'draconis' || u.kind === 'aquarius' || u.kind === 'botanicus')
         ? `${u.kind}_rex`
         : u.kind;
@@ -1818,16 +2060,19 @@ function performUnitAttack(
   targetUnit?: RTSUnit,
   targetBuilding?: RTSBuilding,
 ) {
-  const isRanged =
-    attacker.kind === 'aquarius' ||
-    attacker.kind === 'botanicus' ||
-    attacker.kind === 'sparklet' ||
-    attacker.kind === 'terralith';
+  const spec = UNIT_SPECS[attacker.kind];
+  const isRanged = Boolean(spec.isRanged);
   const tx = targetUnit?.x ?? targetBuilding?.x ?? attacker.x;
   const ty = targetUnit?.y ?? targetBuilding?.y ?? attacker.y;
   const targetId = targetUnit?.id ?? targetBuilding?.id ?? '';
   const visible =
     attacker.faction === 'blue' || getFogStateAt(world, attacker.x, attacker.y) === 2;
+  const hasObelisco = world.buildings.some(
+    (b) => b.faction === attacker.faction && b.kind === 'obelisco' && !b.underConstruction,
+  );
+  const effectiveAttack = hasObelisco
+    ? Math.round(attacker.attack * 1.15)
+    : attacker.attack;
 
   if (isRanged) {
     const speedMap: Record<UnitKind, number> = {
@@ -1836,7 +2081,12 @@ function performUnitAttack(
       aquarius: 430,
       botanicus: 370,
       sparklet: 600,
+      pyroclast: 340,
+      cryomancer: 460,
+      floramage: 390,
+      voltstriker: 640,
       terralith: 290,
+      aetherion: 420,
     };
     world.projectiles.push({
       id: nextId(world, 'p'),
@@ -1850,13 +2100,23 @@ function performUnitAttack(
       targetY: ty - 10,
       targetId,
       speed: speedMap[attacker.kind],
-      damage: attacker.attack,
-      isSiege: attacker.kind === 'terralith',
-      life: 1.4,
-      maxLife: 1.4,
+      damage: effectiveAttack,
+      isSiege: attacker.kind === 'terralith' || attacker.kind === 'aetherion',
+      splashRadius: spec.splashRadius,
+      slowDuration: spec.slowDuration,
+      chainTargets: spec.chainTargets,
+      buildingMultiplier: spec.buildingMultiplier,
+      life: 1.5,
+      maxLife: 1.5,
     });
     if (visible) {
-      if (attacker.kind === 'sparklet' || attacker.kind === 'aquarius') {
+      if (
+        attacker.kind === 'sparklet' ||
+        attacker.kind === 'aquarius' ||
+        attacker.kind === 'cryomancer' ||
+        attacker.kind === 'voltstriker' ||
+        attacker.kind === 'aetherion'
+      ) {
         gameAudio.playArcadeLaser();
       } else {
         gameAudio.playMeleePunch();
@@ -1868,7 +2128,7 @@ function performUnitAttack(
       world,
       attacker.faction,
       attacker.element,
-      attacker.attack,
+      effectiveAttack,
       targetId,
       false,
     );
@@ -1909,7 +2169,84 @@ function updateProjectiles(world: RTSWorld, dt: number) {
     const dist = Math.hypot(dx, dy);
     const step = p.speed * dt;
     if (dist <= step + 14) {
-      applyDamage(world, p.faction, p.element, p.damage, p.targetId, p.isSiege);
+      if (p.isHeal) {
+        if (tUnit && tUnit.faction === p.faction) {
+          tUnit.hp = Math.min(tUnit.maxHp, tUnit.hp + p.damage);
+          emitParticles(world, tUnit.x, tUnit.y - 12, '#4ade80', 7, 65, 4, 0.45);
+          if (tUnit.faction === 'blue') {
+            addFloatingText(world, tUnit.x, tUnit.y - 28, `+${p.damage}`, '#86efac', 0.85);
+          }
+        }
+        world.projectiles.splice(i, 1);
+        continue;
+      }
+
+      const impactX = p.targetX;
+      const impactY = p.targetY;
+      applyDamage(
+        world,
+        p.faction,
+        p.element,
+        p.damage,
+        p.targetId,
+        p.isSiege,
+        p.slowDuration,
+        p.buildingMultiplier,
+      );
+
+      // Area splash damage (Pyroclast, Torre Infernal, Aetherion)
+      if (p.splashRadius && p.splashRadius > 0) {
+        const splashColor = p.element === 'arcane' ? THEME.arcane : THEME.fire;
+        emitParticles(world, impactX, impactY, splashColor, 14, 140, 6, 0.5);
+        const splashTargets = world.units
+          .filter(
+            (u) =>
+              u.faction !== p.faction &&
+              u.id !== p.targetId &&
+              Math.hypot(u.x - impactX, u.y - impactY) <= p.splashRadius!,
+          )
+          .map((u) => u.id);
+        for (const sid of splashTargets) {
+          applyDamage(
+            world,
+            p.faction,
+            p.element,
+            Math.round(p.damage * 0.6),
+            sid,
+            false,
+            p.slowDuration,
+          );
+        }
+      }
+
+      // Chain lightning jumps (Voltstriker)
+      if (p.chainTargets && p.chainTargets > 0) {
+        const nearbyIds = world.units
+          .filter(
+            (u) =>
+              u.faction !== p.faction &&
+              u.id !== p.targetId &&
+              Math.hypot(u.x - impactX, u.y - impactY) <= 145,
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - impactX, a.y - impactY) -
+              Math.hypot(b.x - impactX, b.y - impactY),
+          )
+          .slice(0, p.chainTargets)
+          .map((u) => u.id);
+        for (const cid of nearbyIds) {
+          applyDamage(
+            world,
+            p.faction,
+            'lightning',
+            Math.round(p.damage * 0.65),
+            cid,
+            false,
+          );
+        }
+      }
+
       world.projectiles.splice(i, 1);
     } else {
       p.x += (dx / dist) * step;
@@ -1925,6 +2262,8 @@ function applyDamage(
   rawDamage: number,
   targetId: string,
   isSiege: boolean,
+  slowDuration?: number,
+  buildingMultiplier?: number,
 ) {
   const elemColorMap: Record<ElementType, string> = {
     fire: THEME.fire,
@@ -1932,6 +2271,7 @@ function applyDamage(
     plant: THEME.plant,
     lightning: THEME.lightning,
     siege: THEME.siege,
+    arcane: THEME.arcane,
     worker: THEME.worker,
   };
   const vfxColor = elemColorMap[attackerElement];
@@ -1947,6 +2287,9 @@ function applyDamage(
     const dmg = Math.max(2, Math.round(rawDamage * mult - target.defense * 0.45));
     target.hp -= dmg;
     target.hitFlashTimer = 0.14;
+    if (slowDuration && slowDuration > 0) {
+      target.slowTimer = Math.max(target.slowTimer, slowDuration);
+    }
 
     emitParticles(world, target.x, target.y - 12, vfxColor, 6, 85, 4, 0.35);
     if (label && getFogStateAt(world, target.x, target.y) === 2) {
@@ -1974,7 +2317,12 @@ function applyDamage(
   const bIdx = world.buildings.findIndex((b) => b.id === targetId);
   if (bIdx !== -1) {
     const b = world.buildings[bIdx];
-    const {mult, label} = getElementalMultiplier(attackerElement, 'worker', true);
+    const {mult, label} = getElementalMultiplier(
+      attackerElement,
+      'worker',
+      true,
+      buildingMultiplier,
+    );
     const dmg = Math.max(4, Math.round(rawDamage * mult));
     b.hp -= dmg;
     b.hitFlashTimer = 0.14;
@@ -2018,17 +2366,20 @@ function applyDamage(
 function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
   const ai = world.ai;
   const red = world.factions.red;
-  const aggression = getConfig('aiAggression') * (assistOn ? 0.8 : 1.0);
+  const levelSpec = getLevelSpec(world.level);
+  const aggression =
+    getConfig('aiAggression') * levelSpec.aiAggression * (assistOn ? 0.8 : 1.0);
+  const trickle = aggression * levelSpec.aiResourceTrickleMult;
   const redBastion = world.buildings.find(
     (b) => b.faction === 'red' && b.kind === 'bastion',
   );
   if (!redBastion) return;
 
   // Small steady resource trickle so AI stays competitive even if a node depletes
-  red.resources.bayas += dt * 4.5 * aggression;
-  red.resources.madera += dt * 4.5 * aggression;
-  red.resources.piedra += dt * 2.5 * aggression;
-  red.resources.polvo += dt * 3.0 * aggression;
+  red.resources.bayas += dt * 4.5 * trickle;
+  red.resources.madera += dt * 4.5 * trickle;
+  red.resources.piedra += dt * 2.8 * trickle;
+  red.resources.polvo += dt * 3.4 * trickle;
 
   ai.thinkTimer -= dt;
   ai.waveTimer -= dt * aggression;
@@ -2048,8 +2399,8 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     });
 
-    // 2. Train up to 5 workers
-    if (redWorkers.length < 5 && redBastion.queue.length === 0) {
+    // 2. Train up to 6 workers
+    if (redWorkers.length < 6 && redBastion.queue.length === 0) {
       queueUnitTraining(world, 'red', redBastion.id, 'bruto');
     }
 
@@ -2057,19 +2408,31 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     const redDojo = world.buildings.find(
       (b) => b.faction === 'red' && b.kind === 'dojo',
     );
+    const redAlmacen = world.buildings.find(
+      (b) => b.faction === 'red' && b.kind === 'almacen',
+    );
+    const redSantuario = world.buildings.find(
+      (b) => b.faction === 'red' && b.kind === 'santuario',
+    );
     const redLab = world.buildings.find(
       (b) => b.faction === 'red' && b.kind === 'laboratorio',
     );
     const redTowers = world.buildings.filter(
       (b) => b.faction === 'red' && b.kind === 'torre',
     );
+    const redInfernals = world.buildings.filter(
+      (b) => b.faction === 'red' && b.kind === 'torre_infernal',
+    );
+    const redObelisco = world.buildings.find(
+      (b) => b.faction === 'red' && b.kind === 'obelisco',
+    );
     const {pop, maxPop} = getFactionPop(world, 'red');
 
     const tryBuildNearBase = (kind: BuildingKind, ox: number, oy: number) => {
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const angle = (attempt / 8) * Math.PI * 2;
-        const bx = redBastion.x + ox + Math.cos(angle) * (attempt * 32);
-        const by = redBastion.y + oy + Math.sin(angle) * (attempt * 32);
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const angle = (attempt / 10) * Math.PI * 2;
+        const bx = redBastion.x + ox + Math.cos(angle) * (attempt * 36);
+        const by = redBastion.y + oy + Math.sin(angle) * (attempt * 36);
         if (isPlacementValid(world, kind, bx, by, 'red')) {
           return placeBuildingAt(world, 'red', kind, bx, by);
         }
@@ -2077,27 +2440,43 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       return false;
     };
 
-    if (pop >= maxPop - 2 && maxPop < 30) {
+    if (pop >= maxPop - 2 && maxPop < 55) {
       tryBuildNearBase('refugio', -185, 110);
     }
     if (!redDojo) {
       tryBuildNearBase('dojo', -205, 165);
     }
+    if (!redAlmacen && world.time > 35) {
+      tryBuildNearBase('almacen', 140, 120);
+    }
+    if (red.era >= 2 && !redSantuario) {
+      tryBuildNearBase('santuario', -260, 195);
+    }
     if (red.era >= 2 && !redLab) {
       tryBuildNearBase('laboratorio', -95, 220);
     }
-    if (red.era >= 2 && redTowers.length < 2) {
+    if (red.era >= 2 && redTowers.length < 3) {
       tryBuildNearBase(
         'torre',
-        redTowers.length === 0 ? -245 : -130,
-        redTowers.length === 0 ? 40 : 250,
+        redTowers.length === 0 ? -245 : redTowers.length === 1 ? -130 : -310,
+        redTowers.length === 0 ? 40 : redTowers.length === 1 ? 250 : 120,
       );
     }
+    if (red.era >= 4 && redInfernals.length < 2) {
+      tryBuildNearBase(
+        'torre_infernal',
+        redInfernals.length === 0 ? -295 : -190,
+        redInfernals.length === 0 ? 220 : 295,
+      );
+    }
+    if (red.era >= 5 && !redObelisco) {
+      tryBuildNearBase('obelisco', -115, 315);
+    }
 
-    // 4. Advance Era & research upgrades
-    if (ai.eraTimer <= 0 && red.era < 3) {
+    // 4. Advance Era (I -> V) & research upgrades
+    if (ai.eraTimer <= 0 && red.era < 5) {
       if (advanceFactionEra(world, 'red')) {
-        ai.eraTimer = 115;
+        ai.eraTimer = Math.max(85, 120 - world.level * 6);
       }
     }
     if (redLab && !redLab.underConstruction) {
@@ -2105,19 +2484,45 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
         researchFactionUpgrade(world, 'red', 'evo_major', assistOn);
       } else if (!red.upgrades.attack_up && red.era >= 2) {
         researchFactionUpgrade(world, 'red', 'attack_up', assistOn);
+      } else if (!red.upgrades.defense_up && red.era >= 2) {
+        researchFactionUpgrade(world, 'red', 'defense_up', assistOn);
       } else if (!red.upgrades.evo_rex && red.era >= 3) {
         researchFactionUpgrade(world, 'red', 'evo_rex', assistOn);
+      } else if (!red.upgrades.fortify_walls && red.era >= 3) {
+        researchFactionUpgrade(world, 'red', 'fortify_walls', assistOn);
+      } else if (!red.upgrades.evo_omega && red.era >= 4) {
+        researchFactionUpgrade(world, 'red', 'evo_omega', assistOn);
+      } else if (!red.upgrades.attack_up_2 && red.era >= 4) {
+        researchFactionUpgrade(world, 'red', 'attack_up_2', assistOn);
+      } else if (!red.upgrades.evo_apex && red.era >= 5) {
+        researchFactionUpgrade(world, 'red', 'evo_apex', assistOn);
       }
     }
 
-    // 5. Train diverse elemental army at Dojo
+    // 5. Train diverse elemental army at Dojo & Santuario
     if (redDojo && !redDojo.underConstruction && redDojo.queue.length < 2) {
       const pool: UnitKind[] =
         red.era >= 3
-          ? ['draconis', 'aquarius', 'botanicus', 'terralith', 'sparklet']
-          : ['draconis', 'aquarius', 'botanicus', 'sparklet'];
+          ? ['draconis', 'aquarius', 'botanicus', 'pyroclast', 'terralith', 'sparklet']
+          : red.era >= 2
+            ? ['draconis', 'aquarius', 'botanicus', 'pyroclast', 'sparklet']
+            : ['draconis', 'aquarius', 'botanicus', 'sparklet'];
       const pick = pool[Math.floor(Math.random() * pool.length)];
       queueUnitTraining(world, 'red', redDojo.id, pick);
+    }
+    if (
+      redSantuario &&
+      !redSantuario.underConstruction &&
+      redSantuario.queue.length < 2
+    ) {
+      const arcanePool: UnitKind[] =
+        red.era >= 5
+          ? ['cryomancer', 'floramage', 'voltstriker', 'aetherion']
+          : red.era >= 3
+            ? ['cryomancer', 'floramage', 'voltstriker']
+            : ['cryomancer'];
+      const pick = arcanePool[Math.floor(Math.random() * arcanePool.length)];
+      queueUnitTraining(world, 'red', redSantuario.id, pick);
     }
 
     // 6. Base defense if attacked
@@ -2146,10 +2551,10 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     const blueBastion = world.buildings.find(
       (b) => b.faction === 'blue' && b.kind === 'bastion',
     );
-    const minWaveSize = Math.min(6, 2 + ai.waveCount);
+    const minWaveSize = Math.min(9, 2 + ai.waveCount + Math.floor((world.level - 1) / 2));
     if (blueBastion && redFighters.length >= minWaveSize) {
       ai.waveCount += 1;
-      ai.waveTimer = Math.max(24, 42 - ai.waveCount * 2.5);
+      ai.waveTimer = Math.max(22, 42 - ai.waveCount * 2.5);
       for (const u of redFighters) {
         u.order = 'attack';
         u.targetEntityId = blueBastion.id;
@@ -2172,11 +2577,17 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
   const hasDojo = world.buildings.some(
     (b) => b.faction === 'blue' && b.kind === 'dojo' && !b.underConstruction,
   );
+  const hasSantuario = world.buildings.some(
+    (b) => b.faction === 'blue' && b.kind === 'santuario' && !b.underConstruction,
+  );
   const hasLab = world.buildings.some(
     (b) =>
       b.faction === 'blue' &&
       b.kind === 'laboratorio' &&
       !b.underConstruction,
+  );
+  const hasObelisco = world.buildings.some(
+    (b) => b.faction === 'blue' && b.kind === 'obelisco' && !b.underConstruction,
   );
 
   let selection: SelectionSummary = {
@@ -2189,12 +2600,7 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
     const u = world.units.find((item) => item.id === world.selectedUnitIds[0]);
     if (u) {
       const spec = UNIT_SPECS[u.kind];
-      const name =
-        u.evoStage === 2
-          ? spec.rexName
-          : u.evoStage === 1
-            ? spec.majorName
-            : spec.name;
+      const name = getUnitDisplayName(u.kind, u.evoStage);
       selection = {
         kind: 'unit',
         title: name,
@@ -2250,6 +2656,8 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
   }
 
   return {
+    level: world.level,
+    levelName: world.levelName,
     resources: {
       bayas: Math.floor(blue.resources.bayas),
       madera: Math.floor(blue.resources.madera),
@@ -2261,7 +2669,9 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
     era: blue.era,
     upgrades: {...blue.upgrades},
     hasDojo,
+    hasSantuario,
     hasLab,
+    hasObelisco,
     time: world.time,
     score: Math.floor(world.score),
     placementKind: world.placementKind,
@@ -2468,7 +2878,14 @@ export function renderBattlefield(
     ctx.stroke();
 
     ctx.globalAlpha = 0.65;
-    drawBuildingSpriteOnly(ctx, world.placementKind, hoverWorld.x, hoverWorld.y, assets);
+    drawBuildingSpriteOnly(
+      ctx,
+      world.placementKind,
+      hoverWorld.x,
+      hoverWorld.y,
+      assets,
+      world.time,
+    );
     ctx.restore();
   }
 
@@ -2583,10 +3000,14 @@ function drawBuildingSpriteOnly(
   x: number,
   y: number,
   assets: Record<string, HTMLImageElement | null>,
+  time = 0,
 ) {
-  const map: Record<
-    BuildingKind,
-    {key: string; w: number; h: number; anchorY: number}
+  if (drawProceduralBuilding(ctx, kind, x, y, time)) {
+    return;
+  }
+
+  const map: Partial<
+    Record<BuildingKind, {key: string; w: number; h: number; anchorY: number}>
   > = {
     bastion: {
       key: 'bastion_principal',
@@ -2620,6 +3041,7 @@ function drawBuildingSpriteOnly(
     },
   };
   const info = map[kind];
+  if (!info) return;
   drawAsset(
     ctx,
     assets[info.key],
@@ -2695,7 +3117,7 @@ function drawBuildingEntity(
   if (b.underConstruction) {
     ctx.globalAlpha = 0.5 + b.buildProgress * 0.45;
   }
-  drawBuildingSpriteOnly(ctx, b.kind, b.x, b.y, assets);
+  drawBuildingSpriteOnly(ctx, b.kind, b.x, b.y, assets, time);
   if (b.hitFlashTimer > 0) {
     ctx.globalCompositeOperation = 'source-atop';
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
@@ -2766,7 +3188,16 @@ function drawUnitEntity(
   time: number,
 ) {
   const spec = UNIT_SPECS[u.kind];
-  const scaleMult = u.evoStage === 2 ? 1.18 : u.evoStage === 1 ? 1.09 : 1.0;
+  const scaleMult =
+    u.evoStage === 4
+      ? 1.32
+      : u.evoStage === 3
+        ? 1.25
+        : u.evoStage === 2
+          ? 1.18
+          : u.evoStage === 1
+            ? 1.09
+            : 1.0;
   const drawSize = Math.round(spec.spriteSize * scaleMult);
   const bob = u.kind === 'terralith' && Math.hypot(u.vx, u.vy) > 5
     ? Math.abs(Math.sin(u.bobPhase)) * 4
@@ -2802,25 +3233,64 @@ function drawUnitEntity(
   );
   ctx.stroke();
 
-  // Evolution golden aura for Major/Rex
+  // Evolution aura for Major (1), Rex (2), Omega (3), Apex (4)
   if (u.evoStage > 0) {
-    const pulse = 0.5 + 0.5 * Math.sin(time * 4 + u.bobPhase);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 4.5 + u.bobPhase);
     ctx.strokeStyle =
-      u.evoStage === 2
-        ? `rgba(253, 224, 71, ${0.45 + pulse * 0.35})`
-        : `rgba(232, 185, 84, ${0.35 + pulse * 0.25})`;
-    ctx.lineWidth = u.evoStage === 2 ? 2.6 : 1.8;
+      u.evoStage === 4
+        ? `rgba(240, 171, 252, ${0.65 + pulse * 0.35})`
+        : u.evoStage === 3
+          ? `rgba(103, 232, 249, ${0.55 + pulse * 0.35})`
+          : u.evoStage === 2
+            ? `rgba(253, 224, 71, ${0.45 + pulse * 0.35})`
+            : `rgba(232, 185, 84, ${0.35 + pulse * 0.25})`;
+    ctx.lineWidth = u.evoStage >= 3 ? 3.0 : u.evoStage === 2 ? 2.6 : 1.8;
     ctx.beginPath();
     ctx.ellipse(
       u.x,
       u.y + 5,
-      Math.max(4, u.radius * 1.16),
-      Math.max(3, u.radius * 0.62),
+      Math.max(4, u.radius * (1.16 + u.evoStage * 0.04)),
+      Math.max(3, u.radius * (0.62 + u.evoStage * 0.02)),
       0,
       0,
       Math.PI * 2,
     );
     ctx.stroke();
+
+    if (u.evoStage === 4) {
+      ctx.strokeStyle = `rgba(253, 224, 71, ${0.5 + pulse * 0.4})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(
+        u.x,
+        u.y + 5,
+        Math.max(4, u.radius * 1.44),
+        Math.max(3, u.radius * 0.78),
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+    }
+  }
+
+  // Cryomancer frost slow indicator
+  if (u.slowTimer > 0) {
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.9)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.ellipse(
+      u.x,
+      u.y + 5,
+      Math.max(4, u.radius * 1.08),
+      Math.max(3, u.radius * 0.56),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   // Green selection ring
@@ -2849,9 +3319,9 @@ function drawUnitEntity(
   if (!u.facingRight) {
     ctx.translate(drawX + drawSize / 2, drawY);
     ctx.scale(-1, 1);
-    renderUnitSpriteGraphic(ctx, u, -drawSize / 2, 0, drawSize, assets, spriteRenderers);
+    renderUnitSpriteGraphic(ctx, u, -drawSize / 2, 0, drawSize, assets, spriteRenderers, time);
   } else {
-    renderUnitSpriteGraphic(ctx, u, drawX, drawY, drawSize, assets, spriteRenderers);
+    renderUnitSpriteGraphic(ctx, u, drawX, drawY, drawSize, assets, spriteRenderers, time);
   }
   ctx.restore();
 
@@ -2907,10 +3377,16 @@ function renderUnitSpriteGraphic(
   size: number,
   assets: Record<string, HTMLImageElement | null>,
   spriteRenderers: Record<string, SpriteRenderer>,
+  time = 0,
 ) {
+  if (isProceduralUnitKind(u.kind)) {
+    drawProceduralUnit(ctx, u, x, y, size, time);
+    return;
+  }
+
   if (u.kind === 'terralith') {
-    const w = getConfig('assetTerralithWidth');
-    const h = getConfig('assetTerralithHeight');
+    const w = Math.round(getConfig('assetTerralithWidth') * (size / UNIT_SPECS.terralith.spriteSize));
+    const h = Math.round(getConfig('assetTerralithHeight') * (size / UNIT_SPECS.terralith.spriteSize));
     drawAsset(ctx, assets['terralith_siege'], x, y, w, h, (fCtx) => {
       fCtx.fillStyle = THEME.siege;
       fCtx.fillRect(x + 8, y + 8, w - 16, h - 16);
@@ -2919,7 +3395,7 @@ function renderUnitSpriteGraphic(
   }
 
   const rendererKey =
-    u.evoStage === 2 &&
+    u.evoStage >= 2 &&
     (u.kind === 'draconis' || u.kind === 'aquarius' || u.kind === 'botanicus')
       ? `${u.kind}_rex`
       : u.kind;
@@ -2982,13 +3458,48 @@ function drawElementBadge(
     ctx.fillStyle = THEME.siege;
     ctx.fillRect(-5, -5, 10, 10);
     ctx.strokeRect(-5, -5, 10, 10);
+  } else if (element === 'arcane') {
+    ctx.fillStyle = THEME.arcane;
+    ctx.beginPath();
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(2.5, -2);
+    ctx.lineTo(6.5, 0);
+    ctx.lineTo(2.5, 2);
+    ctx.lineTo(0, 6.5);
+    ctx.lineTo(-2.5, 2);
+    ctx.lineTo(-6.5, 0);
+    ctx.lineTo(-2.5, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
   ctx.restore();
 }
 
 function drawProjectile(ctx: CanvasRenderingContext2D, p: RTSWorld['projectiles'][number]) {
   ctx.save();
-  if (p.element === 'lightning') {
+  if (p.isHeal) {
+    ctx.fillStyle = 'rgba(74, 222, 128, 0.45)';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#bbf7d0';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.element === 'arcane') {
+    ctx.fillStyle = 'rgba(192, 132, 252, 0.5)';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e9d5ff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  } else if (p.element === 'lightning') {
     // Jagged electric bolt
     ctx.strokeStyle = '#fde047';
     ctx.lineWidth = 3;
@@ -3098,7 +3609,8 @@ export function renderMinimap(
   const sx = mw / world.width;
   const sy = mh / world.height;
 
-  ctx.fillStyle = '#2d4b23';
+  const palette = getLevelSpec(world.level).palette;
+  ctx.fillStyle = palette.minimapBg;
   ctx.fillRect(0, 0, mw, mh);
 
   // Road diagonal hint

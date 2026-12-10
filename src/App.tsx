@@ -19,7 +19,9 @@ import {
   BUILDING_SPECS,
   BuildingKind,
   ERA_SPECS,
+  EraLevel,
   getConfig,
+  getLevelSpec,
   RESOURCE_LABELS,
   ResourceCost,
   THEME,
@@ -74,6 +76,19 @@ import {
 
 const BACKGROUND_MUSIC_URL = 'assets/audio/bgm_battlefield.mp3';
 const BEST_SCORE_STORAGE_KEY = 'bastion_elemental_best_score_v1';
+const COMPLETED_LEVELS_STORAGE_KEY = 'bastion_elemental_completed_levels_v1';
+
+const CONSTRUCTIBLE_BUILDINGS: BuildingKind[] = [
+  'refugio',
+  'almacen',
+  'dojo',
+  'muralla',
+  'santuario',
+  'laboratorio',
+  'torre',
+  'torre_infernal',
+  'obelisco',
+];
 
 interface CustomWindow extends Window {
   canHandleBackKey?: boolean;
@@ -115,6 +130,17 @@ export default function App() {
       return saved ? Math.max(0, Number(saved) || 0) : 0;
     } catch {
       return 0;
+    }
+  });
+  const [completedLevels, setCompletedLevels] = useState<number[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(COMPLETED_LEVELS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((n) => typeof n === 'number')
+        : [];
+    } catch {
+      return [];
     }
   });
 
@@ -188,6 +214,9 @@ export default function App() {
 
   const startLevel = Math.min(initialLevel, TOTAL_LEVELS);
   const startScore = initialScore;
+  const [selectedLevel, setSelectedLevel] = useState<number>(startLevel);
+  const selectedLevelRef = useRef(selectedLevel);
+  selectedLevelRef.current = selectedLevel;
 
   const levelStartScoreRef = useRef(startScore);
   const prevLevelRef = useRef(startLevel);
@@ -240,21 +269,30 @@ export default function App() {
   });
   const minimapDragRef = useRef(false);
 
-  // Build world & terrain once for live Start screen preview
-  const resetWorldState = useCallback(() => {
-    const world = createInitialWorld(canvasWidth, canvasHeight);
-    worldRef.current = world;
-    if (!terrainCanvasRef.current) {
-      terrainCanvasRef.current = createTerrainCanvas(world.width, world.height);
-    }
-    if (!fogCanvasRef.current) {
-      const fc = document.createElement('canvas');
-      fc.width = world.fogCols;
-      fc.height = world.fogRows;
-      fogCanvasRef.current = fc;
-    }
-    setHud(buildHudSnapshot(world));
-  }, [canvasWidth, canvasHeight]);
+  // Build world & terrain for selected level
+  const resetWorldState = useCallback(
+    (levelToLoad?: number) => {
+      const targetLevel = levelToLoad ?? selectedLevelRef.current;
+      const world = createInitialWorld(canvasWidth, canvasHeight, targetLevel);
+      worldRef.current = world;
+      terrainCanvasRef.current = createTerrainCanvas(
+        world.width,
+        world.height,
+        world.biome,
+      );
+      if (!fogCanvasRef.current) {
+        const fc = document.createElement('canvas');
+        fc.width = world.fogCols;
+        fc.height = world.fogRows;
+        fogCanvasRef.current = fc;
+      } else {
+        fogCanvasRef.current.width = world.fogCols;
+        fogCanvasRef.current.height = world.fogRows;
+      }
+      setHud(buildHudSnapshot(world));
+    },
+    [canvasWidth, canvasHeight],
+  );
 
   useEffect(() => {
     if (!worldRef.current) {
@@ -270,14 +308,30 @@ export default function App() {
   }, [gameState.level]);
 
   useEffect(() => {
-    if (gameState.status === 'VICTORY') {
+    if (gameState.status === 'VICTORY' || gameState.status === 'LEVEL_COMPLETE') {
       runWonRef.current = true;
       gameAudio.playVictoryFanfare();
+      const cleared = gameState.level;
+      setCompletedLevels((prev) => {
+        if (prev.includes(cleared)) return prev;
+        const next = [...prev, cleared].sort((a, b) => a - b);
+        try {
+          window.localStorage.setItem(
+            COMPLETED_LEVELS_STORAGE_KEY,
+            JSON.stringify(next),
+          );
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
     } else if (gameState.status === 'GAME_OVER') {
       gameAudio.playDefeatMotif();
     }
     if (
-      (gameState.status === 'VICTORY' || gameState.status === 'GAME_OVER') &&
+      (gameState.status === 'VICTORY' ||
+        gameState.status === 'LEVEL_COMPLETE' ||
+        gameState.status === 'GAME_OVER') &&
       gameState.score > bestScore
     ) {
       setBestScore(gameState.score);
@@ -290,7 +344,7 @@ export default function App() {
         // Ignore storage errors
       }
     }
-  }, [gameState.status, gameState.score, bestScore]);
+  }, [gameState.status, gameState.score, gameState.level, bestScore]);
 
   useEffect(() => {
     const canHandleBackKey =
@@ -315,22 +369,24 @@ export default function App() {
   // --- Core Game Lifecycle ---
   const startRun = useCallback(
     (level: number, score: number) => {
+      const clampedLevel = clamp(level, 1, TOTAL_LEVELS);
       levelStartScoreRef.current = score;
-      prevLevelRef.current = level;
+      prevLevelRef.current = clampedLevel;
       runWonRef.current = false;
+      setSelectedLevel(clampedLevel);
       setIsGameMenuOpen(false);
       setIsHowToPlayOpen(false);
       setIsSimPaused(false);
       setSimSpeed(1);
       setTouchBoxMode(false);
-      resetWorldState();
+      resetWorldState(clampedLevel);
       if (worldRef.current) {
         worldRef.current.score = score;
       }
       setGameState((prev) => ({
         ...prev,
         status: 'PLAYING',
-        level,
+        level: clampedLevel,
         score,
       }));
       gameAudio.playConfirmSelect();
@@ -345,9 +401,14 @@ export default function App() {
     if (persistenceEnabled && !runWonRef.current) {
       startRun(gameStateRef.current.level, levelStartScoreRef.current);
     } else {
-      startRun(1, 0);
+      startRun(selectedLevelRef.current, 0);
     }
   }, [startRun, persistenceEnabled]);
+
+  const startNextLevel = useCallback(() => {
+    const nextLvl = Math.min(TOTAL_LEVELS, gameStateRef.current.level + 1);
+    startRun(nextLvl, gameStateRef.current.score);
+  }, [startRun]);
 
   const resetGame = useCallback(() => {
     startRun(1, 0);
@@ -740,13 +801,21 @@ export default function App() {
   const handleTrainUnit = (kind: UnitKind) => {
     const world = worldRef.current;
     if (!world) return;
+    const desiredKind = UNIT_SPECS[kind].trainedAt;
+    const selectedMatch = world.buildings.find(
+      (b) =>
+        b.id === world.selectedBuildingId &&
+        b.faction === 'blue' &&
+        !b.underConstruction &&
+        b.kind === desiredKind,
+    );
     const targetBldId =
-      world.selectedBuildingId ??
+      selectedMatch?.id ??
       world.buildings.find(
         (b) =>
           b.faction === 'blue' &&
           !b.underConstruction &&
-          (kind === 'bruto' ? b.kind === 'bastion' : b.kind === 'dojo'),
+          b.kind === desiredKind,
       )?.id;
     if (!targetBldId) return;
     queueUnitTraining(world, 'blue', targetBldId, kind);
@@ -842,14 +911,14 @@ export default function App() {
       updateWorld(world, simDt, spriteRenderersRef.current, assistOnRef.current);
     }
 
-    // Check Victory / Defeat
+    // Check Victory / Level Complete / Defeat
     if (world.outcome === 'victory') {
       const finalScore = Math.floor(world.score);
       setHud(buildHudSnapshot(world));
       setGameState((prev) => ({
         ...prev,
         score: finalScore,
-        status: 'VICTORY',
+        status: world.level < TOTAL_LEVELS ? 'LEVEL_COMPLETE' : 'VICTORY',
       }));
       return;
     }
@@ -960,7 +1029,9 @@ export default function App() {
     isGameMenuOpen && !isHowToPlayOpen,
   );
   const endBtnRef = useAutoFocus<HTMLButtonElement>(
-    gameState.status === 'VICTORY' || gameState.status === 'GAME_OVER',
+    gameState.status === 'VICTORY' ||
+      gameState.status === 'GAME_OVER' ||
+      gameState.status === 'LEVEL_COMPLETE',
   );
 
   // Contextual actions renderer for bottom-left RTS panel
@@ -972,9 +1043,9 @@ export default function App() {
     const btnBase =
       'px-2 py-1 rounded border text-left transition-colors flex flex-col justify-between min-w-[68px] sm:min-w-[82px] shrink-0 active:scale-95';
 
-    // 1. Bastión Principal selected -> Train Bruto + Advance Era
+    // 1. Bastión Principal selected -> Train Bruto + Advance Era (I -> V) + Quick Build
     if (sel.kind === 'building' && sel.buildingKind === 'bastion' && !sel.isEnemy) {
-      const nextEra = hud.era < 3 ? ((hud.era + 1) as 2 | 3) : null;
+      const nextEra = hud.era < 5 ? ((hud.era + 1) as EraLevel) : null;
       const nextEraSpec = nextEra ? ERA_SPECS[nextEra] : null;
       const canEra = nextEraSpec ? canAfford(res, nextEraSpec.cost) : false;
       const brutoCost = UNIT_SPECS.bruto.cost;
@@ -1014,45 +1085,43 @@ export default function App() {
             </button>
           ) : (
             <div className="px-2 py-1 rounded border border-amber-500/40 bg-amber-950/40 text-amber-300 text-[10px] font-bold flex items-center shrink-0">
-              Era Máxima (III)
+              Era Máxima (V)
             </div>
           )}
 
           {/* Quick Build buttons right from Bastión too for smooth RTS ergonomics */}
-          {(['refugio', 'dojo', 'laboratorio', 'torre'] as BuildingKind[]).map(
-            (bk) => {
-              const spec = BUILDING_SPECS[bk];
-              const locked = hud.era < spec.eraRequired;
-              const affordable = !locked && canAfford(res, spec.cost);
-              const active = hud.placementKind === bk;
-              return (
-                <button
-                  key={bk}
-                  onClick={() => handleStartPlacement(bk)}
-                  className={`${btnBase} ${
-                    active
-                      ? 'bg-emerald-800 border-emerald-300 text-white'
-                      : affordable
-                        ? 'bg-[#262018] border-amber-700/80 hover:bg-[#362c20] text-amber-50'
-                        : 'bg-[#181410] border-stone-800 text-stone-500'
-                  }`}>
-                  <span className="text-[10px] sm:text-xs font-bold leading-tight">
-                    {spec.name.split(' ')[0]}
-                  </span>
-                  <span className="text-[9px] text-amber-200/80">
-                    {locked
-                      ? `Era ${ERA_SPECS[spec.eraRequired].roman}`
-                      : formatCostShort(spec.cost)}
-                  </span>
-                </button>
-              );
-            },
-          )}
+          {CONSTRUCTIBLE_BUILDINGS.map((bk) => {
+            const spec = BUILDING_SPECS[bk];
+            const locked = hud.era < spec.eraRequired;
+            const affordable = !locked && canAfford(res, spec.cost);
+            const active = hud.placementKind === bk;
+            return (
+              <button
+                key={bk}
+                onClick={() => handleStartPlacement(bk)}
+                className={`${btnBase} ${
+                  active
+                    ? 'bg-emerald-800 border-emerald-300 text-white'
+                    : affordable
+                      ? 'bg-[#262018] border-amber-700/80 hover:bg-[#362c20] text-amber-50'
+                      : 'bg-[#181410] border-stone-800 text-stone-500'
+                }`}>
+                <span className="text-[10px] sm:text-xs font-bold leading-tight">
+                  {spec.shortName}
+                </span>
+                <span className="text-[9px] text-amber-200/80">
+                  {locked
+                    ? `Era ${ERA_SPECS[spec.eraRequired].roman}`
+                    : formatCostShort(spec.cost)}
+                </span>
+              </button>
+            );
+          })}
         </>
       );
     }
 
-    // 2. Dojo Elemental selected -> Train all combat creatures
+    // 2. Dojo Elemental selected -> Train martial & siege creatures
     if (
       sel.kind === 'building' &&
       sel.buildingKind === 'dojo' &&
@@ -1064,6 +1133,7 @@ export default function App() {
         'aquarius',
         'botanicus',
         'sparklet',
+        'pyroclast',
         'terralith',
       ];
       return units.map((uk) => {
@@ -1107,7 +1177,59 @@ export default function App() {
       });
     }
 
-    // 3. Laboratorio Académico selected -> Upgrades & Major / Rex Evolutions
+    // 2b. Santuario Arcano selected -> Train arcane, support & Titan creatures
+    if (
+      sel.kind === 'building' &&
+      sel.buildingKind === 'santuario' &&
+      !sel.isEnemy &&
+      !sel.underConstruction
+    ) {
+      const units: UnitKind[] = [
+        'cryomancer',
+        'floramage',
+        'voltstriker',
+        'aetherion',
+      ];
+      return units.map((uk) => {
+        const spec = UNIT_SPECS[uk];
+        const locked = hud.era < spec.eraRequired;
+        const affordable =
+          !locked && canAfford(res, spec.cost) && hud.pop < hud.maxPop;
+        const colorDot =
+          spec.element === 'water'
+            ? THEME.water
+            : spec.element === 'plant'
+              ? THEME.plant
+              : spec.element === 'lightning'
+                ? THEME.lightning
+                : THEME.arcane;
+        return (
+          <button
+            key={uk}
+            onClick={() => handleTrainUnit(uk)}
+            className={`${btnBase} ${
+              affordable
+                ? 'bg-indigo-950/75 border-purple-400/80 hover:bg-indigo-900/85 text-purple-50'
+                : 'bg-[#191511] border-stone-800 text-stone-500'
+            }`}>
+            <span className="text-[10px] sm:text-xs font-bold leading-tight flex items-center gap-1">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{backgroundColor: colorDot}}
+              />
+              {spec.name}
+            </span>
+            <span className="text-[9px] text-purple-200/85">
+              {locked
+                ? `Era ${ERA_SPECS[spec.eraRequired].roman}`
+                : formatCostShort(spec.cost)}
+            </span>
+          </button>
+        );
+      });
+    }
+
+    // 3. Laboratorio Académico selected -> Upgrades & Major / Rex / Omega / Apex Evolutions
     if (
       sel.kind === 'building' &&
       sel.buildingKind === 'laboratorio' &&
@@ -1116,10 +1238,16 @@ export default function App() {
     ) {
       const list: UpgradeId[] = [
         'attack_up',
+        'attack_up_2',
         'defense_up',
+        'defense_up_2',
         'gather_up',
+        'swift_march',
+        'fortify_walls',
         'evo_major',
         'evo_rex',
+        'evo_omega',
+        'evo_apex',
       ];
       return list.map((uid) => {
         const spec = UPGRADE_SPECS[uid];
@@ -1146,8 +1274,8 @@ export default function App() {
               {done
                 ? 'Listo ✓'
                 : locked
-                  ? missingReq
-                    ? 'Req. Major'
+                  ? missingReq && spec.requires
+                    ? `Req. ${UPGRADE_SPECS[spec.requires].shortLabel}`
                     : `Era ${ERA_SPECS[spec.eraRequired].roman}`
                   : formatCostShort(spec.cost)}
             </span>
@@ -1156,37 +1284,35 @@ export default function App() {
       });
     }
 
-    // 4. Bruto selected -> Build structures
+    // 4. Bruto selected -> Build all structures
     if ((sel.kind === 'unit' || sel.kind === 'group') && sel.hasBruto && !sel.isEnemy) {
-      return (['refugio', 'dojo', 'laboratorio', 'torre'] as BuildingKind[]).map(
-        (bk) => {
-          const spec = BUILDING_SPECS[bk];
-          const locked = hud.era < spec.eraRequired;
-          const affordable = !locked && canAfford(res, spec.cost);
-          const active = hud.placementKind === bk;
-          return (
-            <button
-              key={bk}
-              onClick={() => handleStartPlacement(bk)}
-              className={`${btnBase} ${
-                active
-                  ? 'bg-emerald-800 border-emerald-300 text-white'
-                  : affordable
-                    ? 'bg-[#2a2117] border-amber-500/80 hover:bg-[#3c2f20] text-amber-50'
-                    : 'bg-[#181410] border-stone-800 text-stone-500'
-              }`}>
-              <span className="text-[10px] sm:text-xs font-bold leading-tight">
-                {spec.name.split(' ')[0]}
-              </span>
-              <span className="text-[9px] text-amber-200/85">
-                {locked
-                  ? `Era ${ERA_SPECS[spec.eraRequired].roman}`
-                  : formatCostShort(spec.cost)}
-              </span>
-            </button>
-          );
-        },
-      );
+      return CONSTRUCTIBLE_BUILDINGS.map((bk) => {
+        const spec = BUILDING_SPECS[bk];
+        const locked = hud.era < spec.eraRequired;
+        const affordable = !locked && canAfford(res, spec.cost);
+        const active = hud.placementKind === bk;
+        return (
+          <button
+            key={bk}
+            onClick={() => handleStartPlacement(bk)}
+            className={`${btnBase} ${
+              active
+                ? 'bg-emerald-800 border-emerald-300 text-white'
+                : affordable
+                  ? 'bg-[#2a2117] border-amber-500/80 hover:bg-[#3c2f20] text-amber-50'
+                  : 'bg-[#181410] border-stone-800 text-stone-500'
+            }`}>
+            <span className="text-[10px] sm:text-xs font-bold leading-tight">
+              {spec.shortName}
+            </span>
+            <span className="text-[9px] text-amber-200/85">
+              {locked
+                ? `Era ${ERA_SPECS[spec.eraRequired].roman}`
+                : formatCostShort(spec.cost)}
+            </span>
+          </button>
+        );
+      });
     }
 
     // 5. Default Quick Command Shortcuts (always useful!)
@@ -1210,6 +1336,24 @@ export default function App() {
           </span>
           <span className="text-[9px] text-amber-300">
             {hud.hasDojo ? 'Entrenar' : formatCostShort(BUILDING_SPECS.dojo.cost)}
+          </span>
+        </button>
+        <button
+          onClick={() =>
+            hud.hasSantuario
+              ? selectBuildingByKind('santuario')
+              : handleStartPlacement('santuario')
+          }
+          className={`${btnBase} bg-[#251c2e] border-purple-500/70 hover:bg-[#32253f] text-purple-100`}>
+          <span className="text-[10px] sm:text-xs font-bold">
+            {hud.hasSantuario ? 'Santuario' : '+ Santuario'}
+          </span>
+          <span className="text-[9px] text-purple-300">
+            {hud.hasSantuario
+              ? 'Arcanos'
+              : hud.era < 2
+                ? 'Era II'
+                : formatCostShort(BUILDING_SPECS.santuario.cost)}
           </span>
         </button>
         <button
@@ -1330,9 +1474,24 @@ export default function App() {
                 </span>
               </div>
 
+              <div
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-950/70 border border-purple-400/50 text-[10px] sm:text-xs font-bold whitespace-nowrap text-purple-200"
+                title={hud.levelName}>
+                <span>Nv. {hud.level}</span>
+              </div>
+
               <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-400/60 text-[10px] sm:text-xs font-bold whitespace-nowrap text-amber-200">
                 <span>Era {ERA_SPECS[hud.era].roman}</span>
               </div>
+
+              {hud.hasObelisco && (
+                <div
+                  className="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded bg-yellow-950/80 border border-yellow-400/70 text-[10px] font-bold whitespace-nowrap text-yellow-200"
+                  title="Obelisco Solar activo (+15% ATQ global y regeneración)">
+                  <Sparkles size={10} />
+                  <span>Solar</span>
+                </div>
+              )}
             </>
           )}
 
@@ -1568,8 +1727,8 @@ export default function App() {
               BASTIÓN ELEMENTAL
             </h1>
             <p className="text-amber-100/90 text-sm [@media(max-height:450px)]:text-xs text-center line-clamp-2">
-              Recolecta, construye, evoluciona tus criaturas en 3 Eras y
-              destruye el Bastión Rojo.
+              5 Niveles · 5 Eras · 11 Tropas · 10 Edificios · Evoluciones hasta
+              Apex.
             </p>
 
             {/* Primary CTA ALWAYS above secondary info */}
@@ -1592,6 +1751,50 @@ export default function App() {
                 <HelpCircle size={18} />
                 Cómo Jugar
               </button>
+            </div>
+
+            {/* 5-Level Campaign Selector */}
+            <div className="w-full bg-[#14110d] border border-[#54432b] rounded-lg p-2 text-xs text-amber-100/90 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-amber-300 uppercase tracking-wider">
+                  Campaña ({TOTAL_LEVELS} Niveles)
+                </span>
+                <span className="text-amber-200/80 font-semibold truncate ml-2">
+                  {getLevelSpec(selectedLevel).name}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {Array.from({length: TOTAL_LEVELS}, (_, idx) => idx + 1).map(
+                  (lvl) => {
+                    const active = selectedLevel === lvl;
+                    const cleared = completedLevels.includes(lvl);
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        data-testid={`level-select-${lvl}`}
+                        onClick={() => {
+                          setSelectedLevel(lvl);
+                          resetWorldState(lvl);
+                          gameAudio.playCrispClick();
+                        }}
+                        className={`py-1 px-1 rounded border text-[11px] font-bold transition-colors ${
+                          active
+                            ? 'bg-amber-500 text-stone-950 border-amber-200'
+                            : cleared
+                              ? 'bg-emerald-950/70 text-emerald-200 border-emerald-500/60 hover:bg-emerald-900/70'
+                              : 'bg-[#241d15] text-amber-100 border-[#6e5838] hover:bg-[#342a1e]'
+                        }`}>
+                        Nv.{lvl}
+                        {cleared ? ' ★' : ''}
+                      </button>
+                    );
+                  },
+                )}
+              </div>
+              <div className="text-[10px] text-amber-100/75 text-center [@media(max-height:450px)]:hidden">
+                {getLevelSpec(selectedLevel).subtitle}
+              </div>
             </div>
 
             {/* Elemental Triangle Legend (hidden on short landscape to fit 0 scroll) */}
@@ -1732,17 +1935,19 @@ export default function App() {
             <div className="w-full space-y-2 text-xs sm:text-sm text-amber-100/95 leading-snug">
               <div className="bg-[#251e16] border border-[#5d4a30] rounded-lg p-2.5">
                 <div className="font-bold text-amber-300 mb-1">
-                  Objetivo y 3 Eras
+                  Campaña (5 Niveles) y 5 Eras
                 </div>
                 <p>
-                  Destruye el <strong>Bastión Rojo</strong> en la esquina
-                  noreste. Recolecta <strong>Bayas</strong>,{' '}
-                  <strong>Madera</strong>, <strong>Piedra</strong> y{' '}
-                  <strong>Polvo Estelar</strong> con tus Brutos, construye un{' '}
-                  <strong>Dojo Elemental</strong> y avanza a{' '}
-                  <strong>Era II</strong> y <strong>Era III</strong> para
-                  desbloquear el Laboratorio, Evoluciones Major/Rex, Torres
-                  Energéticas y al coloso <strong>Terralith</strong>.
+                  Destruye el <strong>Bastión Rojo</strong> a lo largo de 5
+                  biomas. Construye <strong>Almacenes</strong> para entregas
+                  cercanas, <strong>Murallas</strong>,{' '}
+                  <strong>Dojo Elemental</strong>,{' '}
+                  <strong>Santuario Arcano</strong>,{' '}
+                  <strong>Torres Infernales</strong> y el{' '}
+                  <strong>Obelisco Solar</strong>. Avanza hasta{' '}
+                  <strong>Era V</strong> para desbloquear evoluciones{' '}
+                  <strong>Major → Rex → Omega → Apex</strong> y al Titán{' '}
+                  <strong>Aetherion</strong>.
                 </p>
               </div>
 
@@ -1774,14 +1979,26 @@ export default function App() {
                   <Zap size={14} /> Ventajas Elementales
                 </div>
                 <p className="text-xs">
-                  <span className="text-orange-400 font-bold">Draconis</span>{' '}
+                  <span className="text-orange-400 font-bold">
+                    Draconis / Pyroclast
+                  </span>{' '}
                   +50% vs Planta ·{' '}
-                  <span className="text-emerald-400 font-bold">Botanicus</span>{' '}
+                  <span className="text-emerald-400 font-bold">
+                    Botanicus / Floramage (Sanador)
+                  </span>{' '}
                   +50% vs Agua ·{' '}
-                  <span className="text-sky-400 font-bold">Aquarius</span> +50%
-                  vs Fuego ·{' '}
+                  <span className="text-sky-400 font-bold">
+                    Aquarius / Cryomancer (Hielo)
+                  </span>{' '}
+                  +50% vs Fuego ·{' '}
+                  <span className="text-yellow-300 font-bold">
+                    Voltstriker (Cadena)
+                  </span>{' '}
+                  ·{' '}
                   <span className="text-amber-400 font-bold">Terralith</span>{' '}
-                  +150% vs Edificios.
+                  +150% y{' '}
+                  <span className="text-purple-300 font-bold">Aetherion</span>{' '}
+                  +75% vs Edificios.
                 </p>
               </div>
             </div>
@@ -1799,7 +2016,68 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {/* VICTORY OVERLAY */}
+      {/* LEVEL COMPLETE OVERLAY (Levels 1..4) */}
+      {gameState.status === 'LEVEL_COMPLETE' && (
+        <MenuOverlay tone="victory" zIndex={45}>
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <Trophy
+              size={36}
+              className="text-amber-300 [@media(max-height:450px)]:hidden"
+            />
+            <h1
+              className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-xl leading-tight font-bold text-emerald-300 text-center"
+              style={{fontFamily: '"Silkscreen", monospace'}}>
+              ¡NIVEL {gameState.level} COMPLETADO!
+            </h1>
+            <p className="text-emerald-100 text-sm text-center">
+              {getLevelSpec(gameState.level).name} conquistado. Próximo destino:{' '}
+              <strong className="text-amber-300">
+                {getLevelSpec(Math.min(TOTAL_LEVELS, gameState.level + 1)).name}
+              </strong>
+              .
+            </p>
+
+            {hud && (
+              <div className="w-full grid grid-cols-2 gap-1.5 bg-[#0c1711] border border-emerald-700/60 rounded-lg p-2.5 text-xs">
+                <div>
+                  Puntuación:{' '}
+                  <strong className="text-amber-300">{gameState.score}</strong>
+                </div>
+                <div>
+                  Tiempo:{' '}
+                  <strong className="text-emerald-200">
+                    {formatTime(hud.stats.time)}
+                  </strong>
+                </div>
+                <div>
+                  Era Alcanzada:{' '}
+                  <strong className="text-amber-200">
+                    Era {ERA_SPECS[hud.stats.eraReached].roman}
+                  </strong>
+                </div>
+                <div>
+                  Derrotados:{' '}
+                  <strong className="text-orange-300">
+                    {hud.stats.enemiesDefeated}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            <button
+              ref={endBtnRef}
+              autoFocus
+              data-testid="next-level-button"
+              onClick={startNextLevel}
+              className="w-full min-h-[48px] bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-stone-950 px-6 py-2.5 rounded-lg font-extrabold text-base sm:text-lg flex items-center justify-center gap-2 border-2 border-amber-200">
+              <Play size={20} />
+              SIGUIENTE NIVEL (NV. {Math.min(TOTAL_LEVELS, gameState.level + 1)})
+            </button>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* VICTORY OVERLAY (Level 5 Campaign Complete) */}
       {gameState.status === 'VICTORY' && (
         <MenuOverlay tone="victory" zIndex={45}>
           <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">

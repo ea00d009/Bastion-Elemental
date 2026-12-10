@@ -1,6 +1,8 @@
 import {
+  BiomeId,
   BuildingKind,
   ElementType,
+  EraLevel,
   Faction,
   ResourceCost,
   ResourceType,
@@ -35,7 +37,7 @@ export interface RTSUnit {
   speed: number;
   radius: number;
   vision: number;
-  evoStage: 0 | 1 | 2; // 0 = base, 1 = Major, 2 = Rex
+  evoStage: 0 | 1 | 2 | 3 | 4; // 0 = base, 1 = Major, 2 = Rex, 3 = Omega, 4 = Apex
   order: UnitOrder;
   targetX: number;
   targetY: number;
@@ -48,6 +50,7 @@ export interface RTSUnit {
   attackAnimTimer: number;
   hitFlashTimer: number;
   healEffectTimer: number;
+  slowTimer: number;
   animState: SpriteAnimationState;
   bobPhase: number;
 }
@@ -102,6 +105,11 @@ export interface Projectile {
   speed: number;
   damage: number;
   isSiege: boolean;
+  splashRadius?: number;
+  slowDuration?: number;
+  chainTargets?: number;
+  buildingMultiplier?: number;
+  isHeal?: boolean;
   life: number;
   maxLife: number;
 }
@@ -145,7 +153,7 @@ export interface AlertPing {
 
 export interface FactionState {
   resources: ResourceCost;
-  era: 1 | 2 | 3;
+  era: EraLevel;
   upgrades: Record<UpgradeId, boolean>;
   unitsCreated: number;
   enemiesDefeated: number;
@@ -162,6 +170,9 @@ export interface AIControllerState {
 }
 
 export interface RTSWorld {
+  level: number;
+  levelName: string;
+  biome: BiomeId;
   width: number;
   height: number;
   time: number;
@@ -214,13 +225,17 @@ export interface SelectionSummary {
 }
 
 export interface HudSnapshot {
+  level: number;
+  levelName: string;
   resources: ResourceCost;
   pop: number;
   maxPop: number;
-  era: 1 | 2 | 3;
+  era: EraLevel;
   upgrades: Record<UpgradeId, boolean>;
   hasDojo: boolean;
+  hasSantuario: boolean;
   hasLab: boolean;
+  hasObelisco: boolean;
   time: number;
   score: number;
   placementKind: BuildingKind | null;
@@ -230,7 +245,7 @@ export interface HudSnapshot {
     unitsCreated: number;
     enemiesDefeated: number;
     buildingsDestroyed: number;
-    eraReached: 1 | 2 | 3;
+    eraReached: EraLevel;
     time: number;
   };
 }

@@ -102,6 +102,28 @@ test.describe('Bastión Elemental — Pruebas E2E Web y Táctil', () => {
     await expect(page.getByText(/Colocando Dojo Elemental/i)).toBeVisible();
     await page.getByRole('button', {name: /Cancelar/i}).click();
     await expect(page.getByText(/Colocando Dojo Elemental/i)).not.toBeVisible();
+
+    // Verificar nuevos edificios visibles en la barra de construcción
+    await expect(page.getByRole('button', {name: /Almacén/i})).toBeVisible();
+    await expect(page.getByRole('button', {name: /Santuario/i})).toBeVisible();
+    await expect(page.getByRole('button', {name: /Obelisco/i})).toBeVisible();
+  });
+
+  test('permite elegir uno de los 5 niveles de campaña desde la pantalla de inicio', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(
+      page.getByRole('heading', {name: /BASTIÓN ELEMENTAL/i}),
+    ).toBeVisible({timeout: 15_000});
+
+    // Seleccionar Nivel 3 (Pantano de Cristal) e iniciar batalla
+    await page.getByTestId('level-select-3').click();
+    await expect(page.getByText(/Pantano de Cristal/i)).toBeVisible();
+    await page.getByTestId('start-button').click();
+
+    await expect(page.getByText('Nv. 3', {exact: true})).toBeVisible();
+    await expect(page.getByText('Era I', {exact: true})).toBeVisible();
   });
 
   test('en móvil táctil horizontal no desborda el viewport y activa control de Caja tras tocar', async ({

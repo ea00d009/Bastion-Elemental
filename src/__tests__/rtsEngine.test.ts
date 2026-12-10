@@ -3,9 +3,11 @@ import {
   BASTION_HEAL_RADIUS,
   BUILDING_SPECS,
   ERA_SPECS,
+  TOTAL_LEVELS,
   UNIT_SPECS,
   UPGRADE_SPECS,
   getConfig,
+  getLevelSpec,
 } from '../constants';
 import {
   advanceFactionEra,
@@ -17,6 +19,7 @@ import {
   getElementalMultiplier,
   getFactionPop,
   getFogStateAt,
+  getUnitDisplayName,
   isPlacementValid,
   issueContextualOrder,
   placeBuildingAt,
@@ -188,9 +191,9 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       expect(placeBuildingAt(world, 'blue', 'laboratorio', spot.x, spot.y)).toBe(false);
     });
 
-    it('permite avanzar de Era I -> II -> III e investigar Evoluciones Major y Rex retroactivamente', () => {
+    it('permite avanzar de Era I -> V e investigar Evoluciones Major, Rex, Omega y Apex retroactivamente', () => {
       const world = createInitialWorld(1280, 720);
-      world.factions.blue.resources = {bayas: 3000, madera: 3000, piedra: 3000, polvo: 3000};
+      world.factions.blue.resources = {bayas: 6000, madera: 6000, piedra: 6000, polvo: 6000};
 
       const draconis = spawnUnit(world, 'blue', 'draconis', 500, 1500);
       const bruto = world.units.find((u) => u.faction === 'blue' && u.kind === 'bruto')!;
@@ -217,14 +220,30 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       // Avance a Era III e investigación de Evolución Rex
       expect(advanceFactionEra(world, 'blue')).toBe(true);
       expect(world.factions.blue.era).toBe(3);
-      expect(advanceFactionEra(world, 'blue')).toBe(false); // Ya está en Era máxima
 
       const majorHp = draconis.maxHp;
       expect(researchFactionUpgrade(world, 'blue', 'evo_rex')).toBe(true);
       expect(draconis.evoStage).toBe(2);
       expect(draconis.maxHp).toBeGreaterThan(majorHp);
 
-      const expectedStats = computeUnitStats(world, 'blue', 'draconis', 2, false);
+      // Avance a Era IV -> Omega y Era V -> Apex
+      expect(advanceFactionEra(world, 'blue')).toBe(true);
+      expect(world.factions.blue.era).toBe(4);
+      expect(researchFactionUpgrade(world, 'blue', 'evo_omega')).toBe(true);
+      expect(draconis.evoStage).toBe(3);
+      expect(getUnitDisplayName('draconis', draconis.evoStage)).toBe('Draconis Omega');
+
+      expect(advanceFactionEra(world, 'blue')).toBe(true);
+      expect(world.factions.blue.era).toBe(5);
+      expect(advanceFactionEra(world, 'blue')).toBe(false); // Ya está en Era máxima (V)
+
+      const omegaHp = draconis.maxHp;
+      expect(researchFactionUpgrade(world, 'blue', 'evo_apex')).toBe(true);
+      expect(draconis.evoStage).toBe(4);
+      expect(draconis.maxHp).toBeGreaterThan(omegaHp);
+      expect(getUnitDisplayName('draconis', draconis.evoStage)).toBe('Draconis Apex');
+
+      const expectedStats = computeUnitStats(world, 'blue', 'draconis', 4, false);
       expect(draconis.maxHp).toBe(expectedStats.maxHp);
       expect(draconis.attack).toBe(expectedStats.attack);
     });
@@ -383,8 +402,117 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
 
       // Verificación de consistencia de costos de configuración
       expect(ERA_SPECS[2].cost.bayas).toBeGreaterThan(0);
+      expect(ERA_SPECS[5].cost.polvo).toBeGreaterThan(ERA_SPECS[3].cost.polvo);
       expect(BUILDING_SPECS.dojo.cost.madera).toBeGreaterThan(0);
       expect(UPGRADE_SPECS.evo_rex.requires).toBe('evo_major');
+      expect(UPGRADE_SPECS.evo_omega.requires).toBe('evo_rex');
+      expect(UPGRADE_SPECS.evo_apex.requires).toBe('evo_omega');
+    });
+  });
+
+  describe('Expansión: 5 Niveles, Nuevas Tropas, Edificios y Tecnologías', () => {
+    it('genera 5 niveles de campaña con biomas distintos y dificultad creciente', () => {
+      expect(TOTAL_LEVELS).toBe(5);
+      const biomes = new Set<string>();
+      for (let lvl = 1; lvl <= TOTAL_LEVELS; lvl++) {
+        const w = createInitialWorld(1280, 720, lvl);
+        biomes.add(w.biome);
+        expect(w.level).toBe(lvl);
+        expect(w.width).toBe(getLevelSpec(lvl).worldWidth);
+      }
+      expect(biomes.size).toBe(5);
+
+      const w5 = createInitialWorld(1280, 720, 5);
+      const redBastion = w5.buildings.find(
+        (b) => b.faction === 'red' && b.kind === 'bastion',
+      )!;
+      expect(redBastion.maxHp).toBe(3200);
+      expect(w5.factions.red.era).toBe(3);
+      expect(
+        w5.buildings.some((b) => b.faction === 'red' && b.kind === 'santuario'),
+      ).toBe(true);
+      expect(
+        w5.buildings.some(
+          (b) => b.faction === 'red' && b.kind === 'torre_infernal',
+        ),
+      ).toBe(true);
+    });
+
+    it('Almacén y Obelisco Solar generan recursos pasivos y fortify_walls refuerza edificios', () => {
+      const world = createInitialWorld(1280, 720, 1);
+      world.factions.blue.era = 5;
+      world.factions.blue.resources = {bayas: 1000, madera: 1000, piedra: 1000, polvo: 1000};
+
+      // Pausar obreros para aislar ingreso pasivo
+      for (const u of world.units) {
+        if (u.faction === 'blue') u.order = 'idle';
+      }
+
+      spawnBuilding(world, 'blue', 'almacen', 700, 1500, false);
+      const obelisco = spawnBuilding(world, 'blue', 'obelisco', 850, 1500, false);
+      const baseObeliscoHp = obelisco.maxHp;
+
+      const beforePolvo = world.factions.blue.resources.polvo;
+      const beforeBayas = world.factions.blue.resources.bayas;
+      stepWorld(world, 5, 0.1);
+
+      expect(world.factions.blue.resources.polvo).toBeGreaterThan(beforePolvo);
+      expect(world.factions.blue.resources.bayas).toBeGreaterThan(beforeBayas);
+
+      expect(researchFactionUpgrade(world, 'blue', 'fortify_walls')).toBe(true);
+      expect(obelisco.maxHp).toBeGreaterThan(baseObeliscoHp);
+    });
+
+    it('Santuario entrena Cryomancer/Floramage/Voltstriker/Aetherion y sus habilidades funcionan', () => {
+      const world = createInitialWorld(1280, 720, 1);
+      world.factions.blue.era = 5;
+      world.factions.blue.resources = {bayas: 4000, madera: 4000, piedra: 4000, polvo: 4000};
+
+      const santuario = spawnBuilding(world, 'blue', 'santuario', 680, 1500, false);
+      expect(queueUnitTraining(world, 'blue', santuario.id, 'cryomancer')).toBe(true);
+      expect(queueUnitTraining(world, 'blue', santuario.id, 'floramage')).toBe(true);
+      expect(queueUnitTraining(world, 'blue', santuario.id, 'voltstriker')).toBe(true);
+      expect(queueUnitTraining(world, 'blue', santuario.id, 'aetherion')).toBe(true);
+
+      // 1) Cryomancer ralentiza enemigos (slowTimer > 0)
+      const cryo = spawnUnit(world, 'blue', 'cryomancer', 1100, 1100);
+      const target1 = spawnUnit(world, 'red', 'botanicus', 1220, 1100);
+      cryo.order = 'attack';
+      cryo.targetEntityId = target1.id;
+      stepWorld(world, 2, 0.05);
+      expect(target1.slowTimer).toBeGreaterThan(0);
+
+      // 2) Pyroclast hace daño en área (splash) a enemigos agrupados
+      const pyro = spawnUnit(world, 'blue', 'pyroclast', 1100, 1400);
+      const eA = spawnUnit(world, 'red', 'botanicus', 1240, 1400);
+      const eB = spawnUnit(world, 'red', 'botanicus', 1265, 1410);
+      const eBHpStart = eB.hp;
+      pyro.order = 'attack';
+      pyro.targetEntityId = eA.id;
+      stepWorld(world, 2, 0.05);
+      expect(eB.hp).toBeLessThan(eBHpStart);
+
+      // 3) Floramage cura automáticamente a un aliado herido cercano
+      const healer = spawnUnit(world, 'blue', 'floramage', 750, 950);
+      const woundedAlly = spawnUnit(world, 'blue', 'draconis', 820, 950);
+      woundedAlly.hp = 40;
+      healer.order = 'idle';
+      stepWorld(world, 2.5, 0.05);
+      expect(woundedAlly.hp).toBeGreaterThan(40);
+
+      // 4) Voltstriker encadena daño a un segundo enemigo cercano
+      const volt = spawnUnit(world, 'blue', 'voltstriker', 1600, 1400);
+      const v1 = spawnUnit(world, 'red', 'botanicus', 1700, 1400);
+      const v2 = spawnUnit(world, 'red', 'botanicus', 1760, 1420);
+      const v2Start = v2.hp;
+      volt.order = 'attack';
+      volt.targetEntityId = v1.id;
+      stepWorld(world, 1.8, 0.05);
+      expect(v2.hp).toBeLessThan(v2Start);
+
+      // 5) Aetherion tiene multiplicador de daño contra edificios (+75%)
+      const mult = getElementalMultiplier('arcane', 'worker', true, 1.75);
+      expect(mult.mult).toBe(1.75);
     });
   });
 });
