@@ -1,13 +1,23 @@
 $ErrorActionPreference = "Stop"
 
 if (-not $env:JAVA_HOME -or -not (Test-Path $env:JAVA_HOME)) {
-  if (Test-Path "C:\Program Files\Java\jdk-21.0.12") {
-    $env:JAVA_HOME = "C:\Program Files\Java\jdk-21.0.12"
+  $jdkCandidates = @(
+    "C:\Program Files\Java\jdk-21.0.12",
+    "$env:LOCALAPPDATA\Android\jdk-21"
+  )
+  $foundJdk = $jdkCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if ($foundJdk) {
+    $env:JAVA_HOME = $foundJdk
   }
 }
 if (-not $env:ANDROID_HOME -or -not (Test-Path $env:ANDROID_HOME)) {
-  if (Test-Path "F:\Android\Sdk") {
-    $env:ANDROID_HOME = "F:\Android\Sdk"
+  $sdkCandidates = @(
+    "F:\Android\Sdk",
+    "$env:LOCALAPPDATA\Android\Sdk"
+  )
+  $foundSdk = $sdkCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if ($foundSdk) {
+    $env:ANDROID_HOME = $foundSdk
   }
 }
 if ($env:ANDROID_HOME) {

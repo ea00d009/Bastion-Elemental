@@ -44,8 +44,9 @@ Archivos: `e2e/game.spec.ts` y `playwright.config.ts`.
 Reservado para validar el `.apk` generado con `build-apk.ps1` en un dispositivo Android físico o emulador (arranque del WebView de Capacitor, orientación horizontal, pantalla completa inmersiva, gestos táctiles reales y captura de `logcat`).
 
 ### Requisitos en el equipo
-- **Python 3.12+** y **uv** (ya detectados en este equipo).
-- **Android SDK / ADB** en `PATH` (o configurado en `ANDROID_HOME` / `F:\Android\Sdk`) con un celular conectado con *Depuración USB* o un emulador Android encendido.
+- **Python 3.12+** y **uv** (ya instalados).
+- **Android SDK / ADB** (`%LOCALAPPDATA%\Android\Sdk`, con `platform-tools`, `platforms;android-35` y `build-tools;35.0.0`) y **OpenJDK 21** (`%LOCALAPPDATA%\Android\jdk-21`).
+- Un celular conectado con *Depuración USB* o un emulador Android encendido (`adb devices`).
 
 ### Instalación rápida de ARTEMIS con Antigravity (MCP)
 ```powershell
