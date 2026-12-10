@@ -16,25 +16,26 @@
   <img src="https://img.shields.io/badge/Gradle-8.11-02303A?style=for-the-badge&logo=gradle&logoColor=white" alt="Gradle 8.11" />
 </p>
 
-> **Versión actual:** `v0.3.0-beta` (Beta 3)  
+> **Versión actual:** `v0.4.0-beta` (Beta 4)  
 > **Desarrollado por:** **EA00D009**
 
 ## Descargar demo para Android (APK)
 
 <p align="center">
-  <a href="https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.3.0-beta.apk">
-    <img src="https://img.shields.io/badge/Descargar_APK-v0.3.0--beta_(Beta_3_%C2%B7_18.8_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Descargar Bastión Elemental APK Beta 3" />
+  <a href="https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.4.0-beta.apk">
+    <img src="https://img.shields.io/badge/Descargar_APK-v0.4.0--beta_(Beta_4_%C2%B7_21.6_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Descargar Bastión Elemental APK Beta 4" />
   </a>
 </p>
 
-- **Descarga directa (última versión):** [Bastion-Elemental-v0.3.0-beta.apk](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.3.0-beta.apk) *(Android 6.0+ / API 23+, ~18.8 MB, 100% offline)*
+- **Descarga directa (última versión):** [Bastion-Elemental-v0.4.0-beta.apk](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.4.0-beta.apk) *(Android 6.0+ / API 23+, ~21.6 MB, 100% offline)*
 - **Instalación:** descargá el archivo `.apk` en tu celular, abrilo y habilitá **Instalar apps desconocidas** si Android lo solicita *(al ser una beta de prueba fuera de Google Play, seleccioná **Instalar de todas formas** si aparece el aviso de Play Protect)*.
 
 ### Historial de versiones (APK)
 
 | Versión | Etapa | `versionCode` | Tamaño | Descarga | Novedades principales |
 | :---: | :---: | :---: | :---: | :---: | --- |
-| **`v0.3.0-beta`** | **Beta 3** *(actual)* | `3` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.3.0-beta.apk) | **Mapas procedurales aleatorios** con selector en inicio (*Aleatorio, Bosque, Ríos/Lagos, Hielo, Volcán, Pantano*), **opciones de Audio/SFX/Assist en la portada**, **autodefensa y ataque de Brutos**, y **flechas laterales** en la barra inferior de comandos (sin scrollbar). |
+| **`v0.4.0-beta`** | **Beta 4** *(actual)* | `4` | ~21.6 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.4.0-beta.apk) | **4 Héroes seleccionables + 4 Mascotas compañeras** desde el inicio (con miniaturas pixel-art en portada, auras y ataques propios), **Legión del Eclipse** (facción rival IA diferenciada con 3 jefes, 3 mascotas y 3 tropas exclusivas) y **27 nuevos sprites pixel-art detallados** reemplazando todos los dibujos procedurales de edificios, tropas, héroes, mascotas y enemigos. |
+| `v0.3.0-beta` | Beta 3 | `3` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.3.0-beta.apk) | **Mapas procedurales aleatorios** con selector en inicio (*Aleatorio, Bosque, Ríos/Lagos, Hielo, Volcán, Pantano*), **opciones de Audio/SFX/Assist en la portada**, **autodefensa y ataque de Brutos**, y **flechas laterales** en la barra inferior de comandos (sin scrollbar). |
 | `v0.2.0-beta` | Beta 2 | `2` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk) | Campaña de **5 niveles y biomas**, **5 Eras**, **5 tropas nuevas** (*Pyroclast, Cryomancer, Floramage, Voltstriker, Aetherion*), **5 edificios nuevos** (*Almacén, Muralla, Santuario Arcano, Torre Infernal, Obelisco Solar*), evoluciones **Omega** y **Apex**, selección por **doble clic/tap**, terreno refinado y sombras proyectadas por silueta. |
 | `v0.1.0-beta` | Beta 1 | `1` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.1.0-beta.apk) | Primera versión jugable para web y Android (Capacitor 7): 1 mapa, 3 Eras, 6 tropas, 5 edificios, evoluciones *Major* y *Rex*, niebla de guerra, IA autónoma y audio offline. |
 
@@ -60,6 +61,24 @@
 | **Terralith** | <img src="docs/images/sprites/terralith.png" alt="Terralith" width="84" /> | — | Asedio *(Era 3)* | Coloso blindado con **`+150%`** de daño contra edificios |
 | **Aetherion** | <img src="docs/images/sprites/aetherion.png" alt="Aetherion" width="84" /> | — | Arcano *(Titán · Era 5)* | Titán supremo con explosión arcana en área y **`+75%`** vs edificios |
 
+### Héroes seleccionables y Mascotas compañeras *(desde el inicio)*
+
+| Héroe | Sprite | Rol y Aura | Mascota | Sprite | Ataque / Especialidad |
+| :---: | :---: | --- | :---: | :---: | --- |
+| **Ignis** | <img src="docs/images/sprites/hero_ignis.png" alt="Ignis" width="84" /> | **Fuego** · Señor de la Llama (`+15%` ATQ en aura) | **Fénix Brasita** | <img src="docs/images/sprites/pet_fenix_brasita.png" alt="Fénix Brasita" width="76" /> | **Fuego** · Proyectiles ígneos con **daño en área** |
+| **Nérida** | <img src="docs/images/sprites/hero_nerida.png" alt="Nérida" width="84" /> | **Agua** · Marea Astral (ralentiza enemigos `-40%`) | **Lobo Glacial** | <img src="docs/images/sprites/pet_lobo_glacial.png" alt="Lobo Glacial" width="76" /> | **Agua** · Mordida ágil cuerpo a cuerpo con **ralentización** |
+| **Sylvan** | <img src="docs/images/sprites/hero_sylvan.png" alt="Sylvan" width="84" /> | **Planta** · Guardián del Bosque (**cura aliados** en aura) | **Brote Espinoso** | <img src="docs/images/sprites/pet_brote_espinoso.png" alt="Brote Espinoso" width="76" /> | **Planta** · **Cura a tu Héroe** en combate y dispara espinas |
+| **Zephyr** | <img src="docs/images/sprites/hero_zephyr.png" alt="Zephyr" width="84" /> | **Rayo** · Filo de Tormenta (`+12%` velocidad en aura + rayo en cadena) | **Halcón Voltio** | <img src="docs/images/sprites/pet_halcon_voltio.png" alt="Halcón Voltio" width="76" /> | **Rayo** · Descargas veloces con **rayo en cadena** |
+
+### Legión del Eclipse *(facción rival IA exclusiva)*
+
+| Jefes IA y Mascotas | Sprite | Rol | Tropas exclusivas IA | Sprite | Rol |
+| :---: | :---: | --- | :---: | :---: | --- |
+| **Malakor** | <img src="docs/images/sprites/enemy_malakor.png" alt="Malakor" width="84" /> | **Héroe Jefe IA** *(Arcano)* · Aura `+15%` ATQ y área | **Imp Sombrío** | <img src="docs/images/sprites/enemy_imp_sombrio.png" alt="Imp Sombrío" width="76" /> | **Fuego** · Incursor rápido de primera línea |
+| **Vespera** | <img src="docs/images/sprites/enemy_vespera.png" alt="Vespera" width="84" /> | **Héroe Jefe IA** *(Fuego)* · Bruja de Ceniza explosiva | **Acechador del Abismo** | <img src="docs/images/sprites/enemy_acechador_abismo.png" alt="Acechador del Abismo" width="76" /> | **Agua** · Tirador sombrío con ralentización |
+| **Korgath** | <img src="docs/images/sprites/enemy_korgath.png" alt="Korgath" width="84" /> | **Héroe Jefe IA** *(Asedio)* · Coloso Abisal (`+120%` vs edificios) | **Caballero del Eclipse** | <img src="docs/images/sprites/enemy_caballero_eclipse.png" alt="Caballero del Eclipse" width="76" /> | **Rayo** · Guerrero pesado con rayo en cadena |
+| **Cuervo Sombra** / **Sabueso de Ceniza** / **Espectro de Hielo** | <img src="docs/images/sprites/enemy_cuervo_sombra.png" alt="Cuervo Sombra" width="58" /> <img src="docs/images/sprites/enemy_sabueso_ceniza.png" alt="Sabueso de Ceniza" width="58" /> <img src="docs/images/sprites/enemy_espectro_hielo.png" alt="Espectro de Hielo" width="58" /> | **Mascotas exclusivas de los Jefes IA** (escoltan y reaparecen mientras viva el Jefe enemigo) | — | — | Diferenciación visual y táctica total frente al ejército del jugador |
+
 ### Edificios
 
 | <img src="docs/images/sprites/bastion_principal.png" alt="Bastión Principal" width="96" /> | <img src="docs/images/sprites/refugio_house.png" alt="Refugio" width="96" /> | <img src="docs/images/sprites/almacen_elemental.png" alt="Almacén Elemental" width="96" /> | <img src="docs/images/sprites/dojo_elemental.png" alt="Dojo Elemental" width="96" /> | <img src="docs/images/sprites/muralla_runica.png" alt="Muralla Rúnica" width="96" /> |
@@ -82,6 +101,10 @@
 ---
 
 ## Características principales (Features)
+
+### Héroes seleccionables, Mascotas compañeras y Legión del Eclipse
+- **Elegí tu Héroe y tu Mascota desde la portada:** 4 Héroes (*Ignis, Nérida, Sylvan, Zephyr*) y 4 Mascotas (*Fénix Brasita, Lobo Glacial, Brote Espinoso, Halcón Voltio*) desplegados desde el segundo 0, con selección rápida (`Q` o botón en HUD). Tu Héroe puede revivirse en el Bastión y tu Mascota no ocupa población, escolta/ataca/cura automáticamente y reaparece a los 12 s mientras el Héroe siga en pie.
+- **Legión del Eclipse (IA rival diferenciada):** el ejército enemigo cuenta con sus propios Jefes Héroe (*Malakor, Vespera, Korgath*), sus propias Mascotas (*Cuervo Sombra, Sabueso de Ceniza, Espectro de Hielo*) y tropas exclusivas (*Imp Sombrío, Acechador del Abismo, Caballero del Eclipse*) con estética oscura y habilidades diferenciadas.
 
 ### Generación aleatoria de mapas y selector en el inicio
 - **6 tipos de mapa seleccionables desde la portada:** **Aleatorio**, **Bosque Antiguo**, **Ríos y Lagos** (con cauce diagonal y lagos), **Tundra Helada (Hielo)** (nieve, río congelado y vetas ricas de Polvo Estelar), **Cañón Volcánico** y **Pantano de Cristal**.
@@ -141,7 +164,8 @@ bastion-elemental/
 ├── releases/
 │   ├── Bastion-Elemental-v0.1.0-beta.apk  # APK Beta 1
 │   ├── Bastion-Elemental-v0.2.0-beta.apk  # APK Beta 2
-│   └── Bastion-Elemental-v0.3.0-beta.apk  # APK Beta 3 (actual)
+│   ├── Bastion-Elemental-v0.3.0-beta.apk  # APK Beta 3
+│   └── Bastion-Elemental-v0.4.0-beta.apk  # APK Beta 4 (actual)
 ├── e2e/
 │   └── game.spec.ts          # Pruebas E2E con Playwright (desktop y móvil táctil)
 ├── src/
@@ -149,7 +173,7 @@ bastion-elemental/
 │   ├── rtsEngine.ts          # Simulación RTS, combate, IA enemiga, fog of war y render
 │   ├── rtsTypes.ts           # Tipos del mundo, unidades, edificios y HUD
 │   ├── constants.ts          # Balanceo, 5 niveles, 5 Eras, 11 tropas, 10 edificios y mejoras
-│   ├── ProceduralPixelArt.ts # Sprites procedurales animados de nuevas tropas y edificios
+│   ├── ProceduralPixelArt.ts # Fallback procedural ligero si falla la carga de un sprite PNG
 │   ├── ShadowRenderer.ts     # Sombras direccionales proyectadas por silueta real
 │   ├── TerrainRenderer.ts    # Generador de terreno detallado por bioma
 │   ├── SpriteRenderer.ts     # Reproductor de animaciones por spritesheet

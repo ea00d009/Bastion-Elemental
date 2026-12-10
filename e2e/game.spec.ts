@@ -44,7 +44,7 @@ test.describe('Bastión Elemental — Pruebas E2E Web y Táctil', () => {
 
     // Verificar HUD principal activo
     await expect(page.getByText('Era I', {exact: true})).toBeVisible();
-    await expect(page.getByText('4/10')).toBeVisible();
+    await expect(page.getByText('5/10')).toBeVisible();
     await expect(page.getByLabel(/Pausar simulación/i)).toBeVisible();
     await expect(page.getByLabel(/Cambiar velocidad/i)).toBeVisible();
 
@@ -88,12 +88,12 @@ test.describe('Bastión Elemental — Pruebas E2E Web y Táctil', () => {
       timeout: 15_000,
     });
 
-    // El Bastión Azul arranca seleccionado: entrenar un Bruto sube la población de 4/10 a 5/10
-    await expect(page.getByText('4/10')).toBeVisible();
+    // El Bastión Azul arranca seleccionado: entrenar un Bruto sube la población de 5/10 a 6/10
+    await expect(page.getByText('5/10')).toBeVisible();
     const trainBrutoBtn = page.getByRole('button', {name: /Bruto/i}).first();
     await expect(trainBrutoBtn).toBeVisible();
     await trainBrutoBtn.click();
-    await expect(page.getByText('5/10')).toBeVisible();
+    await expect(page.getByText('6/10')).toBeVisible();
 
     // Abrir modo colocación de Dojo y cancelar
     const dojoBtn = page.getByRole('button', {name: /Dojo/i});
@@ -127,6 +127,12 @@ test.describe('Bastión Elemental — Pruebas E2E Web y Táctil', () => {
     await expect(page.getByText(/Triángulo Elemental/i)).not.toBeVisible();
     await expect(page.getByText(/Campaña \(5 Niveles\)/i)).not.toBeVisible();
     await expect(page.getByText(/5 Niveles · 5 Eras/i)).not.toBeVisible();
+
+    // Probar selección explícita de Héroe y Mascota
+    await page.getByTestId('hero-select-nerida').click();
+    await expect(page.getByText(/Control Glacial/i)).toBeVisible();
+    await page.getByTestId('pet-select-lobo_glacial').click();
+    await expect(page.getByText(/Mordisco Congelante/i)).toBeVisible();
 
     // Probar selector de mapas en la portada (Hielo, Ríos/Lagos, Aleatorio)
     await page.getByTestId('map-select-hielo').click();

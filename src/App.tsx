@@ -24,8 +24,15 @@ import {
   EraLevel,
   getConfig,
   getLevelSpec,
+  HERO_REVIVE_COST,
+  HeroId,
+  isHeroUnitKind,
+  isPetUnitKind,
   MAP_TYPE_SPECS,
   MapTypeId,
+  PetId,
+  PLAYER_HERO_IDS,
+  PLAYER_PET_IDS,
   RESOURCE_LABELS,
   ResourceCost,
   THEME,
@@ -52,6 +59,7 @@ import {
   renderBattlefield,
   renderMinimap,
   researchFactionUpgrade,
+  reviveFactionHero,
   selectVisibleUnitsOfKind,
   updateWorld,
 } from './rtsEngine';
@@ -234,6 +242,12 @@ export default function App() {
   const [selectedMapType, setSelectedMapType] = useState<MapTypeId>('bosque');
   const selectedMapTypeRef = useRef<MapTypeId>(selectedMapType);
   selectedMapTypeRef.current = selectedMapType;
+  const [selectedHero, setSelectedHero] = useState<HeroId>('ignis');
+  const selectedHeroRef = useRef<HeroId>(selectedHero);
+  selectedHeroRef.current = selectedHero;
+  const [selectedPet, setSelectedPet] = useState<PetId>('fenix_brasita');
+  const selectedPetRef = useRef<PetId>(selectedPet);
+  selectedPetRef.current = selectedPet;
 
   const levelStartScoreRef = useRef(startScore);
   const prevLevelRef = useRef(startLevel);
@@ -345,16 +359,26 @@ export default function App() {
     time: number;
   }>({unitId: '', kind: 'bruto', time: 0});
 
-  // Build world & terrain for selected level + map type (fresh random seed each match)
+  // Build world & terrain for selected level + map type + Hero + Pet
   const resetWorldState = useCallback(
-    (levelToLoad?: number, mapTypeOverride?: MapTypeId) => {
+    (
+      levelToLoad?: number,
+      mapTypeOverride?: MapTypeId,
+      heroOverride?: HeroId,
+      petOverride?: PetId,
+    ) => {
       const targetLevel = levelToLoad ?? selectedLevelRef.current;
       const targetMap = mapTypeOverride ?? selectedMapTypeRef.current;
+      const targetHero = heroOverride ?? selectedHeroRef.current;
+      const targetPet = petOverride ?? selectedPetRef.current;
       const world = createInitialWorld(
         canvasWidth,
         canvasHeight,
         targetLevel,
         targetMap,
+        undefined,
+        targetHero,
+        targetPet,
       );
       worldRef.current = world;
       terrainCanvasRef.current = createTerrainCanvas(
@@ -546,7 +570,35 @@ export default function App() {
     }
   }, [centerCameraOn]);
 
-  // Keyboard shortcuts for Space (quick pause), V (1x/2x speed), H (home base)
+  const selectHeroAndPet = useCallback(() => {
+    const world = worldRef.current;
+    if (!world) return;
+    const hero = world.units.find(
+      (u) => u.faction === 'blue' && isHeroUnitKind(u.kind),
+    );
+    if (!hero) {
+      gameAudio.playErrorBuzz();
+      return;
+    }
+    const pet = world.units.find(
+      (u) => u.faction === 'blue' && isPetUnitKind(u.kind),
+    );
+    world.selectedUnitIds = pet ? [hero.id, pet.id] : [hero.id];
+    world.selectedBuildingId = null;
+    world.placementKind = null;
+    centerCameraOn(hero.x, hero.y);
+    setHud(buildHudSnapshot(world));
+    gameAudio.playCrispClick();
+  }, [centerCameraOn]);
+
+  const handleReviveHero = () => {
+    const world = worldRef.current;
+    if (!world) return;
+    reviveFactionHero(world, 'blue');
+    setHud(buildHudSnapshot(world));
+  };
+
+  // Keyboard shortcuts for Space (quick pause), V (1x/2x speed), H (home base), Q (hero)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (gameStateRef.current.status !== 'PLAYING') return;
@@ -561,11 +613,13 @@ export default function App() {
         gameAudio.playCrispClick();
       } else if (e.key === 'h' || e.key === 'H') {
         centerOnBastion();
+      } else if (e.key === 'q' || e.key === 'Q') {
+        selectHeroAndPet();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [centerOnBastion]);
+  }, [centerOnBastion, selectHeroAndPet]);
 
   const selectAllCombatUnits = useCallback(() => {
     const world = worldRef.current;
@@ -1191,6 +1245,29 @@ export default function App() {
             </div>
           )}
 
+          {!hud.heroAlive && (
+            <button
+              onClick={handleReviveHero}
+              disabled={hud.heroTraining}
+              data-testid="revive-hero-button"
+              className={`${btnBase} ${
+                hud.heroTraining
+                  ? 'bg-amber-950/60 border-amber-500/60 text-amber-300'
+                  : canAfford(res, HERO_REVIVE_COST)
+                    ? 'bg-amber-900/80 border-yellow-300 hover:bg-amber-800 text-yellow-100'
+                    : 'bg-[#1c1712] border-stone-700 text-stone-400'
+              }`}>
+              <span className="text-[10px] sm:text-xs font-bold leading-tight">
+                {hud.heroTraining
+                  ? 'Reviviendo...'
+                  : `Revivir ${UNIT_SPECS[hud.heroKind].name}`}
+              </span>
+              <span className="text-[9px] text-amber-200">
+                {hud.heroTraining ? 'En cola' : formatCostShort(HERO_REVIVE_COST)}
+              </span>
+            </button>
+          )}
+
           {/* Quick Build buttons right from Bastión too for smooth RTS ergonomics */}
           {CONSTRUCTIBLE_BUILDINGS.map((bk) => {
             const spec = BUILDING_SPECS[bk];
@@ -1474,6 +1551,16 @@ export default function App() {
               : hud.era < 2
                 ? 'Era II'
                 : formatCostShort(BUILDING_SPECS.laboratorio.cost)}
+          </span>
+        </button>
+        <button
+          onClick={selectHeroAndPet}
+          className={`${btnBase} bg-[#2b2210] border-yellow-400/80 hover:bg-[#3d3015] text-yellow-100`}>
+          <span className="text-[10px] sm:text-xs font-bold">
+            {UNIT_SPECS[hud.heroKind].name}
+          </span>
+          <span className="text-[9px] text-yellow-300">
+            {hud.heroAlive ? 'Héroe (Q)' : 'Caído'}
           </span>
         </button>
         <button
@@ -1882,6 +1969,98 @@ export default function App() {
                 <HelpCircle size={18} />
                 Cómo Jugar
               </button>
+            </div>
+
+            {/* Hero & Companion Pet Explicit Selectors (never random) */}
+            <div className="w-full bg-[#14110d] border border-[#54432b] rounded-lg p-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-amber-300 uppercase tracking-wider">
+                  Héroe
+                </span>
+                <span className="text-amber-200/80 font-semibold truncate ml-2">
+                  {UNIT_SPECS[selectedHero].role}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {PLAYER_HERO_IDS.map((hid) => {
+                  const spec = UNIT_SPECS[hid];
+                  const active = selectedHero === hid;
+                  return (
+                    <button
+                      key={hid}
+                      type="button"
+                      data-testid={`hero-select-${hid}`}
+                      onClick={() => {
+                        setSelectedHero(hid);
+                        selectedHeroRef.current = hid;
+                        resetWorldState(
+                          selectedLevelRef.current,
+                          selectedMapTypeRef.current,
+                          hid,
+                          selectedPetRef.current,
+                        );
+                        gameAudio.playCrispClick();
+                      }}
+                      className={`py-1 px-1 rounded border text-[10px] font-bold transition-colors flex flex-col items-center justify-center gap-0.5 ${
+                        active
+                          ? 'bg-amber-500 text-stone-950 border-amber-200'
+                          : 'bg-[#241d15] text-amber-100 border-[#6e5838] hover:bg-[#342a1e]'
+                      }`}>
+                      <img
+                        src={`./assets/images/hero_${hid}.png`}
+                        alt={spec.name}
+                        className="w-7 h-7 object-contain drop-shadow"
+                      />
+                      <span className="leading-none">{spec.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-stone-800/80">
+                <span className="font-bold text-emerald-300 uppercase tracking-wider">
+                  Mascota
+                </span>
+                <span className="text-emerald-200/80 font-semibold truncate ml-2">
+                  {UNIT_SPECS[selectedPet].role}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {PLAYER_PET_IDS.map((pid) => {
+                  const spec = UNIT_SPECS[pid];
+                  const active = selectedPet === pid;
+                  const shortPet = spec.name.split(' ')[0];
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      data-testid={`pet-select-${pid}`}
+                      onClick={() => {
+                        setSelectedPet(pid);
+                        selectedPetRef.current = pid;
+                        resetWorldState(
+                          selectedLevelRef.current,
+                          selectedMapTypeRef.current,
+                          selectedHeroRef.current,
+                          pid,
+                        );
+                        gameAudio.playCrispClick();
+                      }}
+                      className={`py-1 px-1 rounded border text-[10px] font-bold transition-colors flex flex-col items-center justify-center gap-0.5 ${
+                        active
+                          ? 'bg-emerald-500 text-stone-950 border-emerald-200'
+                          : 'bg-[#1c241d] text-emerald-100 border-emerald-800/80 hover:bg-[#253327]'
+                      }`}>
+                      <img
+                        src={`./assets/images/pet_${pid}.png`}
+                        alt={spec.name}
+                        className="w-7 h-7 object-contain drop-shadow"
+                      />
+                      <span className="leading-none">{shortPet}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Map Type Selector (procedural randomized terrain & resources) */}

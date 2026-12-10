@@ -184,7 +184,24 @@ export function isProceduralUnitKind(kind: UnitKind): boolean {
     kind === 'cryomancer' ||
     kind === 'floramage' ||
     kind === 'voltstriker' ||
-    kind === 'aetherion'
+    kind === 'aetherion' ||
+    kind === 'ignis' ||
+    kind === 'nerida' ||
+    kind === 'sylvan' ||
+    kind === 'zephyr' ||
+    kind === 'fenix_brasita' ||
+    kind === 'lobo_glacial' ||
+    kind === 'brote_espinoso' ||
+    kind === 'halcon_voltio' ||
+    kind === 'malakor' ||
+    kind === 'vespera' ||
+    kind === 'korgath' ||
+    kind === 'cuervo_sombra' ||
+    kind === 'sabueso_ceniza' ||
+    kind === 'espectro_hielo' ||
+    kind === 'imp_sombrio' ||
+    kind === 'acechador_abismo' ||
+    kind === 'caballero_eclipse'
   );
 }
 
@@ -343,6 +360,304 @@ export function drawProceduralUnit(
     ctx.beginPath();
     ctx.ellipse(0, -37, 16, 5, 0, 0, Math.PI * 2);
     ctx.stroke();
+  } else if (u.kind === 'ignis') {
+    // Player Hero: Flame Warlord Knight with blazing greatsword & golden crown
+    pxRect(ctx, -18, -12, 12, 26, '#991b1b', '#450a0a'); // Flowing crimson cape
+    pxRect(ctx, -12, 6, 9, 13, '#44403c', '#1c1917');
+    pxRect(ctx, 3, 6, 9, 13, '#44403c', '#1c1917');
+    pxRect(ctx, -14, -14, 28, 22, '#b91c1c', '#450a0a');
+    pxRect(ctx, -10, -10, 20, 13, '#f59e0b', '#78350f');
+    pxRect(ctx, -4, -6, 8, 6, '#fef08a');
+    pxRect(ctx, -11, -28, 22, 15, '#78350f', '#291506');
+    pxRect(ctx, -4, -22, 12, 4, '#fef08a');
+    // Golden flame crown
+    pxRect(ctx, -12, -33, 24, 6, '#fbbf24', '#78350f');
+    pxRect(ctx, -3, -38, 6, 6, '#fb923c');
+    // Blazing greatsword
+    pxRect(ctx, 14, -30, 6, 36, '#fb923c', '#7c2d12');
+    pxRect(ctx, 15, -28, 3, 26, '#fef08a');
+    pxRect(ctx, 10, 2, 14, 5, '#f59e0b', '#451a03');
+  } else if (u.kind === 'nerida') {
+    // Player Hero: Tide Sorceress with crystal trident & tiara
+    ctx.fillStyle = '#0369a1';
+    ctx.strokeStyle = '#082f49';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-16, 17);
+    ctx.lineTo(-10, -12);
+    ctx.lineTo(10, -12);
+    ctx.lineTo(16, 17);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -14, -13, 28, 7, '#38bdf8', '#075985');
+    pxRect(ctx, -10, -27, 20, 15, '#e0f2fe', '#0c4a6e');
+    pxRect(ctx, 1, -21, 5, 3, '#0284c7');
+    // Sapphire tiara
+    pxRect(ctx, -11, -32, 22, 6, '#7dd3fc', '#0369a1');
+    pxRect(ctx, -2, -36, 4, 5, '#fef08a');
+    // Crystal trident
+    pxRect(ctx, 15, -30, 4, 46, '#38bdf8', '#075985');
+    pxRect(ctx, 10, -34, 14, 4, '#bae6fd');
+    pxRect(ctx, 10, -40, 3, 8, '#e0f2fe');
+    pxRect(ctx, 16, -42, 3, 10, '#e0f2fe');
+    pxRect(ctx, 21, -40, 3, 8, '#e0f2fe');
+  } else if (u.kind === 'sylvan') {
+    // Player Hero: Antlered Grove Warden Tank with living shield
+    pxRect(ctx, -13, 6, 10, 13, '#422006', '#1c0f03');
+    pxRect(ctx, 3, 6, 10, 13, '#422006', '#1c0f03');
+    pxRect(ctx, -16, -15, 32, 24, '#166534', '#052e16');
+    pxRect(ctx, -12, -10, 24, 14, '#22c55e', '#14532d');
+    pxRect(ctx, -11, -28, 22, 14, '#713f12', '#422006');
+    pxRect(ctx, 1, -22, 5, 4, '#86efac');
+    // Antlers
+    pxRect(ctx, -17, -38, 5, 12, '#a16207', '#422006');
+    pxRect(ctx, 12, -38, 5, 12, '#a16207', '#422006');
+    pxRect(ctx, -21, -36, 6, 4, '#a16207');
+    pxRect(ctx, 15, -36, 6, 4, '#a16207');
+    // Emerald living shield
+    pxRect(ctx, 12, -12, 12, 22, '#4ade80', '#14532d');
+    pxRect(ctx, 15, -6, 6, 10, '#fef08a');
+  } else if (u.kind === 'zephyr') {
+    // Player Hero: Storm-Blade Assassin with golden wings & lightning katanas
+    ctx.fillStyle = '#38bdf8';
+    ctx.strokeStyle = '#0c4a6e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-10, -10);
+    ctx.lineTo(-28, -22);
+    ctx.lineTo(-22, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -10, 5, 8, 13, '#0f172a');
+    pxRect(ctx, 2, 5, 8, 13, '#0f172a');
+    pxRect(ctx, -12, -14, 24, 20, '#1d4ed8', '#1e1b4b');
+    pxRect(ctx, -6, -10, 12, 10, '#fde047');
+    pxRect(ctx, -10, -28, 20, 15, '#1e293b', '#020617');
+    pxRect(ctx, -2, -23, 11, 5, '#fde047');
+    pxRect(ctx, -8, -33, 16, 5, '#38bdf8');
+    // Twin storm blades
+    pxRect(ctx, 12, -18, 18, 5, '#fef08a', '#ca8a04');
+    pxRect(ctx, 10, -4, 16, 4, '#7dd3fc', '#0369a1');
+  } else if (u.kind === 'fenix_brasita') {
+    // Player Pet: Hovering fiery phoenix chick
+    const wingY = Math.sin(time * 12) * 5;
+    ctx.translate(0, Math.sin(time * 6) * 3 - 4);
+    ctx.fillStyle = '#f97316';
+    ctx.strokeStyle = '#7c2d12';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-6, -2);
+    ctx.lineTo(-24, -14 + wingY);
+    ctx.lineTo(-16, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(6, -2);
+    ctx.lineTo(24, -14 + wingY);
+    ctx.lineTo(16, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -9, -10, 18, 18, '#fb923c', '#7c2d12');
+    pxRect(ctx, -5, -6, 10, 10, '#fef08a');
+    pxRect(ctx, 6, -5, 7, 4, '#f59e0b');
+    pxRect(ctx, 2, -8, 3, 3, '#0f172a');
+  } else if (u.kind === 'lobo_glacial') {
+    // Player Pet: Sleek frost wolf
+    pxRect(ctx, -16, 4, 6, 10, '#38bdf8', '#0c4a6e');
+    pxRect(ctx, 8, 4, 6, 10, '#38bdf8', '#0c4a6e');
+    pxRect(ctx, -18, -8, 32, 14, '#7dd3fc', '#0369a1');
+    pxRect(ctx, -24, -10, 8, 6, '#e0f2fe', '#0369a1'); // Tail
+    pxRect(ctx, 8, -17, 15, 13, '#bae6fd', '#0369a1'); // Head
+    pxRect(ctx, 18, -11, 7, 5, '#e0f2fe', '#0369a1'); // Snout
+    pxRect(ctx, 11, -22, 4, 6, '#38bdf8'); // Ear
+    pxRect(ctx, 16, -14, 3, 3, '#0f172a');
+  } else if (u.kind === 'brote_espinoso') {
+    // Player Pet: Leafy forest spirit with healing flower
+    pxRect(ctx, -12, -10, 24, 22, '#22c55e', '#14532d');
+    pxRect(ctx, -8, -6, 16, 12, '#86efac');
+    pxRect(ctx, -4, -3, 3, 3, '#052e16');
+    pxRect(ctx, 3, -3, 3, 3, '#052e16');
+    // Crown flower
+    pxRect(ctx, -10, -16, 20, 6, '#15803d', '#052e16');
+    pxRect(ctx, -5, -23, 10, 8, '#f472b6', '#831843');
+    pxRect(ctx, -2, -21, 4, 4, '#fef08a');
+  } else if (u.kind === 'halcon_voltio') {
+    // Player Pet: Electric falcon
+    const flap = Math.sin(time * 14) * 5;
+    ctx.translate(0, Math.sin(time * 7) * 3 - 5);
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#854d0e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-6, -2);
+    ctx.lineTo(-26, -12 + flap);
+    ctx.lineTo(-14, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(6, -2);
+    ctx.lineTo(26, -12 + flap);
+    ctx.lineTo(14, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -8, -10, 16, 16, '#1e3a8a', '#0f172a');
+    pxRect(ctx, -4, -6, 8, 8, '#fde047');
+    pxRect(ctx, 7, -6, 7, 4, '#f59e0b');
+  } else if (u.kind === 'malakor') {
+    // Exclusive AI Boss Hero: Obsidian Eclipse Lord
+    pxRect(ctx, -20, -14, 14, 28, '#4c0519', '#1c0209');
+    pxRect(ctx, -13, 6, 10, 13, '#18181b', '#09090b');
+    pxRect(ctx, 3, 6, 10, 13, '#18181b', '#09090b');
+    pxRect(ctx, -15, -16, 30, 24, '#27272a', '#09090b');
+    pxRect(ctx, -8, -10, 16, 12, '#e11d48');
+    pxRect(ctx, -12, -30, 24, 16, '#18181b', '#09090b');
+    pxRect(ctx, -5, -24, 14, 4, '#f43f5e');
+    // Curved obsidian horns
+    pxRect(ctx, -17, -38, 6, 12, '#be123c', '#4c0519');
+    pxRect(ctx, 11, -38, 6, 12, '#be123c', '#4c0519');
+    // Eclipse greatsword
+    pxRect(ctx, 15, -34, 6, 40, '#a855f7', '#3b0764');
+    pxRect(ctx, 11, 0, 14, 5, '#e11d48');
+  } else if (u.kind === 'vespera') {
+    // Exclusive AI Boss Hero: Ash Witch
+    ctx.fillStyle = '#3f121f';
+    ctx.strokeStyle = '#18050b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-16, 17);
+    ctx.lineTo(-10, -14);
+    ctx.lineTo(10, -14);
+    ctx.lineTo(16, 17);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -11, -28, 22, 15, '#1f1621', '#09090b');
+    pxRect(ctx, 0, -22, 6, 4, '#fb923c');
+    // Tall witch crown hat
+    ctx.fillStyle = '#581c87';
+    ctx.beginPath();
+    ctx.moveTo(-15, -27);
+    ctx.lineTo(0, -44);
+    ctx.lineTo(15, -27);
+    ctx.closePath();
+    ctx.fill();
+    // Molten staff
+    pxRect(ctx, 15, -26, 4, 42, '#451a03');
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(17, -30, 8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (u.kind === 'korgath') {
+    // Exclusive AI Boss Hero: Abyssal Siege Juggernaut
+    pxRect(ctx, -18, 6, 13, 14, '#1c1917', '#09090b');
+    pxRect(ctx, 5, 6, 13, 14, '#1c1917', '#09090b');
+    pxRect(ctx, -20, -18, 40, 28, '#292524', '#09090b');
+    pxRect(ctx, -12, -12, 24, 14, '#991b1b');
+    pxRect(ctx, -12, -32, 24, 15, '#44403c', '#09090b');
+    pxRect(ctx, -4, -26, 12, 4, '#fbbf24');
+    // Giant obsidian siege maul
+    pxRect(ctx, 16, -24, 5, 36, '#57534e');
+    pxRect(ctx, 10, -34, 18, 13, '#be123c', '#4c0519');
+  } else if (u.kind === 'cuervo_sombra') {
+    // Exclusive AI Pet: Shadow Raven
+    const flap = Math.sin(time * 13) * 5;
+    ctx.translate(0, Math.sin(time * 6) * 3 - 5);
+    ctx.fillStyle = '#18181b';
+    ctx.strokeStyle = '#7e22ce';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-5, -2);
+    ctx.lineTo(-24, -12 + flap);
+    ctx.lineTo(-14, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(5, -2);
+    ctx.lineTo(24, -12 + flap);
+    ctx.lineTo(14, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -8, -9, 16, 16, '#27272a', '#09090b');
+    pxRect(ctx, 2, -5, 4, 3, '#e11d48');
+    pxRect(ctx, 7, -4, 6, 3, '#a855f7');
+  } else if (u.kind === 'sabueso_ceniza') {
+    // Exclusive AI Pet: Ember Hellhound
+    pxRect(ctx, -16, 4, 6, 10, '#292524');
+    pxRect(ctx, 8, 4, 6, 10, '#292524');
+    pxRect(ctx, -18, -8, 32, 14, '#450a0a', '#1c0202');
+    pxRect(ctx, -12, -12, 18, 5, '#f97316'); // Fire mane
+    pxRect(ctx, 8, -17, 15, 13, '#7f1d1d', '#1c0202');
+    pxRect(ctx, 18, -11, 7, 5, '#991b1b');
+    pxRect(ctx, 15, -14, 4, 3, '#fde047');
+  } else if (u.kind === 'espectro_hielo') {
+    // Exclusive AI Pet: Dark Frost Wraith
+    ctx.translate(0, Math.sin(time * 5) * 4 - 4);
+    ctx.fillStyle = '#1e1b4b';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-12, 12);
+    ctx.lineTo(-9, -14);
+    ctx.lineTo(9, -14);
+    ctx.lineTo(12, 12);
+    ctx.lineTo(0, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -6, -10, 4, 4, '#7dd3fc');
+    pxRect(ctx, 2, -10, 4, 4, '#7dd3fc');
+  } else if (u.kind === 'imp_sombrio') {
+    // Exclusive AI Troop: Fast Crimson Shadow Imp
+    pxRect(ctx, -9, 5, 6, 10, '#450a0a');
+    pxRect(ctx, 3, 5, 6, 10, '#450a0a');
+    pxRect(ctx, -11, -10, 22, 17, '#991b1b', '#2b0505');
+    pxRect(ctx, -9, -22, 18, 13, '#b91c1c', '#2b0505');
+    pxRect(ctx, -12, -28, 4, 8, '#18181b');
+    pxRect(ctx, 8, -28, 4, 8, '#18181b');
+    pxRect(ctx, 1, -18, 5, 3, '#fde047');
+    pxRect(ctx, 11, -8, 10, 4, '#e2e8f0', '#475569');
+  } else if (u.kind === 'acechador_abismo') {
+    // Exclusive AI Troop: Obsidian Marksman
+    ctx.fillStyle = '#1e1b4b';
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-13, 16);
+    ctx.lineTo(-9, -12);
+    ctx.lineTo(9, -12);
+    ctx.lineTo(13, 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    pxRect(ctx, -10, -26, 20, 14, '#312e81', '#09090b');
+    pxRect(ctx, 0, -21, 6, 3, '#f43f5e');
+    // Dark energy bow
+    ctx.strokeStyle = '#c084fc';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(12, -8, 13, -Math.PI * 0.45, Math.PI * 0.45);
+    ctx.stroke();
+  } else if (u.kind === 'caballero_eclipse') {
+    // Exclusive AI Troop: Heavy Armored Crimson Eclipse Knight
+    pxRect(ctx, -12, 6, 9, 13, '#18181b', '#09090b');
+    pxRect(ctx, 3, 6, 9, 13, '#18181b', '#09090b');
+    pxRect(ctx, -15, -15, 30, 23, '#3f3f46', '#09090b');
+    pxRect(ctx, -9, -10, 18, 12, '#be123c');
+    pxRect(ctx, -11, -28, 22, 14, '#27272a', '#09090b');
+    pxRect(ctx, -3, -23, 11, 4, '#f43f5e');
+    pxRect(ctx, -14, -33, 5, 7, '#e11d48');
+    pxRect(ctx, 9, -33, 5, 7, '#e11d48');
+    // Crimson halberd
+    pxRect(ctx, 14, -32, 4, 44, '#52525b');
+    pxRect(ctx, 16, -30, 11, 12, '#e11d48', '#4c0519');
   }
 
   ctx.restore();

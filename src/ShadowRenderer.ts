@@ -78,6 +78,7 @@ export function drawStaticSpriteShadow(
   drawH: number,
   alpha = 0.34,
   spriteBottomOffset = 0,
+  flipX = false,
 ): boolean {
   if (!img) return false;
   const sil = getStaticSilhouette(img);
@@ -87,6 +88,9 @@ export function drawStaticSpriteShadow(
   ctx.globalAlpha = alpha;
   ctx.translate(baseX, baseY);
   ctx.transform(1, 0, SUN_SKEW_X, SUN_SCALE_Y, 0, 0);
+  if (flipX) {
+    ctx.scale(-1, 1);
+  }
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(sil, -drawW / 2, -drawH + spriteBottomOffset, drawW, drawH);
   ctx.restore();

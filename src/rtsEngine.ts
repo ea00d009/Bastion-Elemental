@@ -7,14 +7,22 @@ import {
   BUILDING_SPECS,
   BuildingKind,
   ElementType,
+  EnemyHeroId,
+  EnemyPetId,
   ERA_SPECS,
   EraLevel,
   Faction,
   FOG_CELL_SIZE,
   getConfig,
   getLevelSpec,
+  HERO_REVIVE_COST,
+  HeroId,
+  isHeroUnitKind,
+  isPetUnitKind,
   MAP_TYPE_SPECS,
   MapTypeId,
+  PET_RESPAWN_TIME,
+  PetId,
   RESOURCE_LABELS,
   ResourceCost,
   ResourceType,
@@ -55,14 +63,44 @@ export const ASSETS_MANIFEST: Record<string, string> = {
   // Static buildings & resources & siege unit
   bastion_principal: 'assets/images/bastion_principal.png',
   refugio_house: 'assets/images/refugio_house.png',
+  almacen_elemental: 'assets/images/almacen_elemental.png',
   dojo_elemental: 'assets/images/dojo_elemental.png',
+  muralla_runica: 'assets/images/muralla_runica.png',
+  santuario_arcano: 'assets/images/santuario_arcano.png',
   laboratorio_academico: 'assets/images/laboratorio_academico.png',
   torre_energetica: 'assets/images/torre_energetica.png',
+  torre_infernal: 'assets/images/torre_infernal.png',
+  obelisco_solar: 'assets/images/obelisco_solar.png',
   berry_bush: 'assets/images/berry_bush.png',
   exotic_tree: 'assets/images/exotic_tree.png',
   stone_quarry: 'assets/images/stone_quarry.png',
   stardust_vein: 'assets/images/stardust_vein.png',
   terralith_siege: 'assets/images/terralith_siege.png',
+  // Expanded detailed pixel-art troops
+  pyroclast: 'assets/images/pyroclast.png',
+  cryomancer: 'assets/images/cryomancer.png',
+  floramage: 'assets/images/floramage.png',
+  voltstriker: 'assets/images/voltstriker.png',
+  aetherion: 'assets/images/aetherion.png',
+  // Selectable Player Heroes & Companion Pets
+  hero_ignis: 'assets/images/hero_ignis.png',
+  hero_nerida: 'assets/images/hero_nerida.png',
+  hero_sylvan: 'assets/images/hero_sylvan.png',
+  hero_zephyr: 'assets/images/hero_zephyr.png',
+  pet_fenix_brasita: 'assets/images/pet_fenix_brasita.png',
+  pet_lobo_glacial: 'assets/images/pet_lobo_glacial.png',
+  pet_brote_espinoso: 'assets/images/pet_brote_espinoso.png',
+  pet_halcon_voltio: 'assets/images/pet_halcon_voltio.png',
+  // Legión del Eclipse (AI exclusive bosses, pets & troops)
+  enemy_malakor: 'assets/images/enemy_malakor.png',
+  enemy_vespera: 'assets/images/enemy_vespera.png',
+  enemy_korgath: 'assets/images/enemy_korgath.png',
+  enemy_cuervo_sombra: 'assets/images/enemy_cuervo_sombra.png',
+  enemy_sabueso_ceniza: 'assets/images/enemy_sabueso_ceniza.png',
+  enemy_espectro_hielo: 'assets/images/enemy_espectro_hielo.png',
+  enemy_imp_sombrio: 'assets/images/enemy_imp_sombrio.png',
+  enemy_acechador_abismo: 'assets/images/enemy_acechador_abismo.png',
+  enemy_caballero_eclipse: 'assets/images/enemy_caballero_eclipse.png',
   // Animated spritesheets (8192x512 -> 16 frames of 512x512)
   bruto_worker_idle: 'assets/images/bruto_worker_idle.png',
   bruto_worker_walk: 'assets/images/bruto_worker_walk.png',
@@ -213,7 +251,7 @@ export function getFactionPop(
 ): {pop: number; maxPop: number} {
   let pop = 0;
   for (const u of world.units) {
-    if (u.faction === faction) pop++;
+    if (u.faction === faction && !isPetUnitKind(u.kind)) pop++;
   }
   for (const b of world.buildings) {
     if (b.faction === faction && !b.underConstruction) {
@@ -431,14 +469,32 @@ export function spawnBuilding(
 // WORLD CREATION & PROCEDURAL PIXEL-ART TERRAIN CACHE
 // ============================================================================
 
+export function getEnemyHeroAndPetForLevel(level: number): {
+  hero: EnemyHeroId;
+  pet: EnemyPetId;
+} {
+  const table: Array<{hero: EnemyHeroId; pet: EnemyPetId}> = [
+    {hero: 'malakor', pet: 'cuervo_sombra'},
+    {hero: 'vespera', pet: 'sabueso_ceniza'},
+    {hero: 'korgath', pet: 'espectro_hielo'},
+    {hero: 'vespera', pet: 'cuervo_sombra'},
+    {hero: 'malakor', pet: 'sabueso_ceniza'},
+  ];
+  const idx = clamp(Math.floor(level || 1) - 1, 0, table.length - 1);
+  return table[idx];
+}
+
 export function createInitialWorld(
   viewportW: number,
   viewportH: number,
   level = 1,
   mapType?: MapTypeId,
   explicitSeed?: number,
+  heroKind: HeroId = 'ignis',
+  petKind: PetId = 'fenix_brasita',
 ): RTSWorld {
   const levelSpec = getLevelSpec(level);
+  const enemyLead = getEnemyHeroAndPetForLevel(levelSpec.level);
   const mapSeed =
     typeof explicitSeed === 'number'
       ? Math.abs(Math.floor(explicitSeed)) || 1
@@ -514,6 +570,9 @@ export function createInitialWorld(
         },
         era: 1,
         upgrades: emptyUpgrades(),
+        heroKind,
+        petKind,
+        petRespawnTimer: 0,
         unitsCreated: 0,
         enemiesDefeated: 0,
         buildingsBuilt: 0,
@@ -528,6 +587,9 @@ export function createInitialWorld(
         },
         era: levelSpec.aiStartingEra,
         upgrades: emptyUpgrades(),
+        heroKind: enemyLead.hero,
+        petKind: enemyLead.pet,
+        petRespawnTimer: 0,
         unitsCreated: 0,
         enemiesDefeated: 0,
         buildingsBuilt: 0,
@@ -574,7 +636,12 @@ export function createInitialWorld(
   // Start with 1 friendly Sparklet scout so players can immediately explore!
   spawnUnit(world, 'blue', 'sparklet', blueBx + 125, blueBy - 85);
 
-  // --- RED BASE (Northeast) ---
+  // Spawn Player's chosen Hero + Companion Pet from second 0!
+  const blueHero = spawnUnit(world, 'blue', heroKind, blueBx + 145, blueBy - 15);
+  const bluePet = spawnUnit(world, 'blue', petKind, blueBx + 178, blueBy - 45);
+  bluePet.ownerHeroId = blueHero.id;
+
+  // --- RED BASE (Northeast — Legión del Eclipse) ---
   const redBx = width - 370;
   const redBy = 370;
   const redBastion = spawnBuilding(world, 'red', 'bastion', redBx, redBy, false);
@@ -584,6 +651,11 @@ export function createInitialWorld(
   const r1 = spawnUnit(world, 'red', 'bruto', redBx - 95, redBy - 25);
   const r2 = spawnUnit(world, 'red', 'bruto', redBx - 55, redBy - 85);
   const r3 = spawnUnit(world, 'red', 'bruto', redBx + 85, redBy - 45);
+
+  // Spawn Exclusive AI Boss Hero + Shadow Pet
+  const redHero = spawnUnit(world, 'red', enemyLead.hero, redBx - 145, redBy + 20);
+  const redPet = spawnUnit(world, 'red', enemyLead.pet, redBx - 178, redBy + 50);
+  redPet.ownerHeroId = redHero.id;
 
   // Spawn level-specific enemy starting fortifications & buildings
   const buildingOffsets: Array<[number, number]> = [
@@ -608,14 +680,20 @@ export function createInitialWorld(
     );
   });
 
-  // Spawn level-specific enemy garrison
+  // Spawn level-specific Legión del Eclipse garrison (using exclusive AI troops!)
+  const eclipseMap: Partial<Record<UnitKind, UnitKind>> = {
+    draconis: 'imp_sombrio',
+    aquarius: 'acechador_abismo',
+    botanicus: 'caballero_eclipse',
+  };
   levelSpec.enemyStartingArmy.forEach((uKind, idx) => {
+    const mapped = eclipseMap[uKind] ?? uKind;
     const angle = (idx / Math.max(1, levelSpec.enemyStartingArmy.length)) * Math.PI * 0.9 + Math.PI * 0.55;
     const dist = 145 + (idx % 2) * 38;
     spawnUnit(
       world,
       'red',
-      uKind,
+      mapped,
       redBx + Math.cos(angle) * dist,
       redBy + Math.sin(angle) * dist,
     );
@@ -1083,6 +1161,37 @@ export function queueUnitTraining(
   return true;
 }
 
+export function reviveFactionHero(
+  world: RTSWorld,
+  faction: Faction,
+): boolean {
+  const fState = world.factions[faction];
+  const heroAlive = world.units.some(
+    (u) => u.faction === faction && isHeroUnitKind(u.kind),
+  );
+  if (heroAlive) return false;
+
+  const bastion = world.buildings.find(
+    (b) => b.faction === faction && b.kind === 'bastion' && !b.underConstruction,
+  );
+  if (!bastion) return false;
+  if (bastion.queue.some((q) => isHeroUnitKind(q.kind))) return false;
+
+  if (!canAfford(fState.resources, HERO_REVIVE_COST)) {
+    if (faction === 'blue') {
+      gameAudio.playErrorBuzz();
+      world.statusBanner = {
+        text: `Recursos insuficientes para revivir a ${UNIT_SPECS[fState.heroKind].name}.`,
+        color: THEME.redFaction,
+        timer: 2.5,
+      };
+    }
+    return false;
+  }
+
+  return queueUnitTraining(world, faction, bastion.id, fState.heroKind);
+}
+
 export function advanceFactionEra(
   world: RTSWorld,
   faction: Faction,
@@ -1441,6 +1550,49 @@ export function updateWorld(
   // 4. Update AI rival faction
   updateAI(world, dt, assistOn);
 
+  // 4b. Auto-respawn fallen companion Pets while their Hero is alive
+  for (const faction of ['blue', 'red'] as Faction[]) {
+    const fState = world.factions[faction];
+    const hero = world.units.find(
+      (u) => u.faction === faction && isHeroUnitKind(u.kind),
+    );
+    const pet = world.units.find(
+      (u) => u.faction === faction && isPetUnitKind(u.kind),
+    );
+    if (hero && !pet) {
+      if (fState.petRespawnTimer <= 0) {
+        fState.petRespawnTimer = PET_RESPAWN_TIME;
+      } else {
+        fState.petRespawnTimer -= dt;
+        if (fState.petRespawnTimer <= 0) {
+          fState.petRespawnTimer = 0;
+          const newPet = spawnUnit(
+            world,
+            faction,
+            fState.petKind,
+            hero.x + (faction === 'blue' ? 32 : -32),
+            hero.y - 24,
+            assistOn,
+          );
+          newPet.ownerHeroId = hero.id;
+          emitParticles(world, newPet.x, newPet.y, THEME.goldLight, 14, 85, 5, 0.55);
+          if (faction === 'blue') {
+            addFloatingText(
+              world,
+              newPet.x,
+              newPet.y - 28,
+              `¡${UNIT_SPECS[fState.petKind].name} volvió!`,
+              THEME.goldLight,
+              0.95,
+            );
+          }
+        }
+      }
+    } else if (pet) {
+      fState.petRespawnTimer = 0;
+    }
+  }
+
   // 5. Update particles, floating texts, markers, pings, resource shake
   for (let i = world.particles.length - 1; i >= 0; i--) {
     const p = world.particles[i];
@@ -1531,6 +1683,33 @@ function updateBuildings(world: RTSWorld, dt: number, assistOn: boolean) {
           u.order = 'move';
           u.targetX = b.rallyX + (Math.random() - 0.5) * 40;
           u.targetY = b.rallyY + (Math.random() - 0.5) * 40;
+        }
+        // When a Hero revives, also summon its companion Pet if not alive
+        if (isHeroUnitKind(current.kind)) {
+          const fState = world.factions[b.faction];
+          const existingPet = world.units.find(
+            (item) => item.faction === b.faction && isPetUnitKind(item.kind),
+          );
+          if (existingPet) {
+            existingPet.ownerHeroId = u.id;
+          } else {
+            const p = spawnUnit(
+              world,
+              b.faction,
+              fState.petKind,
+              sx + 28,
+              sy - 18,
+              assistOn,
+            );
+            p.ownerHeroId = u.id;
+          }
+          if (b.faction === 'blue') {
+            world.statusBanner = {
+              text: `¡${UNIT_SPECS[current.kind].name} ha regresado a la batalla!`,
+              color: THEME.goldLight,
+              timer: 3.5,
+            };
+          }
         }
         emitParticles(
           world,
@@ -1648,8 +1827,90 @@ function updateUnits(
     u.vx = 0;
     u.vy = 0;
 
-    const effSpeed = u.slowTimer > 0 ? u.speed * 0.6 : u.speed;
+    const speedHeroNearby = world.units.some(
+      (h) =>
+        h.faction === u.faction &&
+        h.id !== u.id &&
+        UNIT_SPECS[h.kind].heroAura === 'speed' &&
+        Math.hypot(h.x - u.x, h.y - u.y) <= 220,
+    );
+    const baseSpeed = speedHeroNearby ? u.speed * 1.12 : u.speed;
+    const effSpeed = u.slowTimer > 0 ? baseSpeed * 0.6 : baseSpeed;
     let desiredAction: 'idle' | 'move' | 'attack' = 'idle';
+
+    // Hero Healing Aura (Sylvan)
+    if (UNIT_SPECS[u.kind].heroAura === 'heal') {
+      for (const ally of world.units) {
+        if (
+          ally.faction === u.faction &&
+          ally.hp < ally.maxHp &&
+          Math.hypot(ally.x - u.x, ally.y - u.y) <= 220
+        ) {
+          ally.hp = Math.min(ally.maxHp, ally.hp + 6 * dt);
+        }
+      }
+    }
+
+    // Companion Pet AI: follows its Hero, heals Hero (if healer pet), and fights alongside Hero!
+    if (isPetUnitKind(u.kind)) {
+      const hero = world.units.find(
+        (h) =>
+          h.faction === u.faction &&
+          (u.ownerHeroId ? h.id === u.ownerHeroId : isHeroUnitKind(h.kind)),
+      );
+      if (hero) {
+        u.ownerHeroId = hero.id;
+        const petSpec = UNIT_SPECS[u.kind];
+        const distToHero = Math.hypot(hero.x - u.x, hero.y - u.y);
+
+        // Healing pet (Brote Espinoso) prioritizes healing its wounded Hero
+        if (
+          petSpec.healPower &&
+          hero.hp < hero.maxHp * 0.92 &&
+          distToHero <= u.range + 40 &&
+          u.attackTimer <= 0
+        ) {
+          u.facingRight = hero.x >= u.x;
+          u.attackTimer = petSpec.attackCooldown;
+          u.attackAnimTimer = 0.4;
+          desiredAction = 'attack';
+          const healAmt = Math.round(
+            petSpec.healPower * (1 + u.evoStage * 0.28),
+          );
+          world.projectiles.push({
+            id: nextId(world, 'p'),
+            faction: u.faction,
+            element: 'plant',
+            x: u.x,
+            y: u.y - 12,
+            startX: u.x,
+            startY: u.y - 12,
+            targetX: hero.x,
+            targetY: hero.y - 10,
+            targetId: hero.id,
+            speed: 420,
+            damage: healAmt,
+            isSiege: false,
+            isHeal: true,
+            life: 1.1,
+            maxLife: 1.1,
+          });
+        } else if (distToHero > 240) {
+          // Stay tethered near Hero when Hero moves far away
+          u.order = 'move';
+          u.targetEntityId = null;
+          u.targetX = hero.x + (u.faction === 'blue' ? 36 : -36);
+          u.targetY = hero.y - 22;
+        } else if (hero.order === 'attack' && hero.targetEntityId) {
+          u.order = 'attack';
+          u.targetEntityId = hero.targetEntityId;
+        } else if (u.order === 'idle' && distToHero > 105) {
+          u.order = 'move';
+          u.targetX = hero.x + (u.faction === 'blue' ? 36 : -36);
+          u.targetY = hero.y - 22;
+        }
+      }
+    }
 
     // Floramage auto-heals nearby wounded allies when idle
     if (u.kind === 'floramage' && u.order === 'idle') {
@@ -2019,12 +2280,18 @@ function performUnitAttack(
   const hasObelisco = world.buildings.some(
     (b) => b.faction === attacker.faction && b.kind === 'obelisco' && !b.underConstruction,
   );
-  const effectiveAttack = hasObelisco
-    ? Math.round(attacker.attack * 1.15)
-    : attacker.attack;
+  const hasHeroAtkAura = world.units.some(
+    (h) =>
+      h.faction === attacker.faction &&
+      h.id !== attacker.id &&
+      UNIT_SPECS[h.kind].heroAura === 'attack' &&
+      Math.hypot(h.x - attacker.x, h.y - attacker.y) <= 220,
+  );
+  const dmgMult = (hasObelisco ? 1.15 : 1.0) * (hasHeroAtkAura ? 1.12 : 1.0);
+  const effectiveAttack = Math.round(attacker.attack * dmgMult);
 
   if (isRanged) {
-    const speedMap: Record<UnitKind, number> = {
+    const speedMap: Partial<Record<UnitKind, number>> = {
       bruto: 320,
       draconis: 320,
       aquarius: 430,
@@ -2036,6 +2303,17 @@ function performUnitAttack(
       voltstriker: 640,
       terralith: 290,
       aetherion: 420,
+      nerida: 460,
+      sylvan: 390,
+      zephyr: 640,
+      fenix_brasita: 380,
+      brote_espinoso: 410,
+      halcon_voltio: 650,
+      vespera: 370,
+      korgath: 320,
+      cuervo_sombra: 620,
+      espectro_hielo: 450,
+      acechador_abismo: 490,
     };
     world.projectiles.push({
       id: nextId(world, 'p'),
@@ -2048,9 +2326,12 @@ function performUnitAttack(
       targetX: tx,
       targetY: ty - 10,
       targetId,
-      speed: speedMap[attacker.kind],
+      speed: speedMap[attacker.kind] ?? 430,
       damage: effectiveAttack,
-      isSiege: attacker.kind === 'terralith' || attacker.kind === 'aetherion',
+      isSiege:
+        attacker.kind === 'terralith' ||
+        attacker.kind === 'aetherion' ||
+        attacker.kind === 'korgath',
       splashRadius: spec.splashRadius,
       slowDuration: spec.slowDuration,
       chainTargets: spec.chainTargets,
@@ -2060,11 +2341,9 @@ function performUnitAttack(
     });
     if (visible) {
       if (
-        attacker.kind === 'sparklet' ||
-        attacker.kind === 'aquarius' ||
-        attacker.kind === 'cryomancer' ||
-        attacker.kind === 'voltstriker' ||
-        attacker.kind === 'aetherion'
+        attacker.element === 'lightning' ||
+        attacker.element === 'water' ||
+        attacker.element === 'arcane'
       ) {
         gameAudio.playArcadeLaser();
       } else {
@@ -2072,7 +2351,7 @@ function performUnitAttack(
       }
     }
   } else {
-    // Immediate melee hit
+    // Immediate melee hit (also applies melee slowDuration e.g. Lobo Glacial)
     applyDamage(
       world,
       attacker.faction,
@@ -2080,6 +2359,8 @@ function performUnitAttack(
       effectiveAttack,
       targetId,
       false,
+      spec.slowDuration,
+      spec.buildingMultiplier,
     );
     if (visible) {
       if (attacker.kind === 'draconis') {
@@ -2367,8 +2648,13 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     });
 
-    // 2. Train up to 6 workers
-    if (redWorkers.length < 6 && redBastion.queue.length === 0) {
+    // 2. Train up to 6 workers (and revive Enemy Boss Hero if fallen)
+    const redHeroAlive = world.units.some(
+      (u) => u.faction === 'red' && isHeroUnitKind(u.kind),
+    );
+    if (!redHeroAlive && redBastion.queue.length === 0) {
+      reviveFactionHero(world, 'red');
+    } else if (redWorkers.length < 6 && redBastion.queue.length === 0) {
       queueUnitTraining(world, 'red', redBastion.id, 'bruto');
     }
 
@@ -2467,14 +2753,27 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     }
 
-    // 5. Train diverse elemental army at Dojo & Santuario
+    // 5. Train differentiated Legión del Eclipse army at Dojo & Santuario
     if (redDojo && !redDojo.underConstruction && redDojo.queue.length < 2) {
       const pool: UnitKind[] =
         red.era >= 3
-          ? ['draconis', 'aquarius', 'botanicus', 'pyroclast', 'terralith', 'sparklet']
+          ? [
+              'imp_sombrio',
+              'imp_sombrio',
+              'acechador_abismo',
+              'acechador_abismo',
+              'pyroclast',
+              'terralith',
+            ]
           : red.era >= 2
-            ? ['draconis', 'aquarius', 'botanicus', 'pyroclast', 'sparklet']
-            : ['draconis', 'aquarius', 'botanicus', 'sparklet'];
+            ? [
+                'imp_sombrio',
+                'imp_sombrio',
+                'acechador_abismo',
+                'acechador_abismo',
+                'pyroclast',
+              ]
+            : ['imp_sombrio', 'imp_sombrio', 'draconis', 'sparklet'];
       const pick = pool[Math.floor(Math.random() * pool.length)];
       queueUnitTraining(world, 'red', redDojo.id, pick);
     }
@@ -2485,10 +2784,22 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     ) {
       const arcanePool: UnitKind[] =
         red.era >= 5
-          ? ['cryomancer', 'floramage', 'voltstriker', 'aetherion']
+          ? [
+              'caballero_eclipse',
+              'caballero_eclipse',
+              'acechador_abismo',
+              'voltstriker',
+              'aetherion',
+            ]
           : red.era >= 3
-            ? ['cryomancer', 'floramage', 'voltstriker']
-            : ['cryomancer'];
+            ? [
+                'caballero_eclipse',
+                'caballero_eclipse',
+                'acechador_abismo',
+                'cryomancer',
+                'voltstriker',
+              ]
+            : ['acechador_abismo', 'cryomancer'];
       const pick = arcanePool[Math.floor(Math.random() * arcanePool.length)];
       queueUnitTraining(world, 'red', redSantuario.id, pick);
     }
@@ -2556,6 +2867,18 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
   );
   const hasObelisco = world.buildings.some(
     (b) => b.faction === 'blue' && b.kind === 'obelisco' && !b.underConstruction,
+  );
+  const heroAlive = world.units.some(
+    (u) => u.faction === 'blue' && isHeroUnitKind(u.kind),
+  );
+  const petAlive = world.units.some(
+    (u) => u.faction === 'blue' && isPetUnitKind(u.kind),
+  );
+  const heroTraining = world.buildings.some(
+    (b) =>
+      b.faction === 'blue' &&
+      b.kind === 'bastion' &&
+      b.queue.some((q) => isHeroUnitKind(q.kind)),
   );
 
   let selection: SelectionSummary = {
@@ -2640,6 +2963,11 @@ export function buildHudSnapshot(world: RTSWorld): HudSnapshot {
     hasSantuario,
     hasLab,
     hasObelisco,
+    heroKind: blue.heroKind as HeroId,
+    petKind: blue.petKind as PetId,
+    heroAlive,
+    petAlive,
+    heroTraining,
     time: world.time,
     score: Math.floor(world.score),
     placementKind: world.placementKind,
@@ -2979,11 +3307,29 @@ function getStaticBuildingSpriteInfo(
       h: getConfig('assetRefugioHeight'),
       anchorY: 0.68,
     },
+    almacen: {
+      key: 'almacen_elemental',
+      w: 102,
+      h: 104,
+      anchorY: 0.68,
+    },
     dojo: {
       key: 'dojo_elemental',
       w: getConfig('assetDojoWidth'),
       h: getConfig('assetDojoHeight'),
       anchorY: 0.65,
+    },
+    muralla: {
+      key: 'muralla_runica',
+      w: 68,
+      h: 82,
+      anchorY: 0.68,
+    },
+    santuario: {
+      key: 'santuario_arcano',
+      w: 124,
+      h: 114,
+      anchorY: 0.66,
     },
     laboratorio: {
       key: 'laboratorio_academico',
@@ -2997,8 +3343,69 @@ function getStaticBuildingSpriteInfo(
       h: getConfig('assetTorreHeight'),
       anchorY: 0.82,
     },
+    torre_infernal: {
+      key: 'torre_infernal',
+      w: 64,
+      h: 152,
+      anchorY: 0.82,
+    },
+    obelisco: {
+      key: 'obelisco_solar',
+      w: 78,
+      h: 146,
+      anchorY: 0.8,
+    },
   };
   return map[kind] ?? null;
+}
+
+const STATIC_UNIT_SPRITE_KEYS: Partial<Record<UnitKind, string>> = {
+  pyroclast: 'pyroclast',
+  cryomancer: 'cryomancer',
+  floramage: 'floramage',
+  voltstriker: 'voltstriker',
+  aetherion: 'aetherion',
+  ignis: 'hero_ignis',
+  nerida: 'hero_nerida',
+  sylvan: 'hero_sylvan',
+  zephyr: 'hero_zephyr',
+  fenix_brasita: 'pet_fenix_brasita',
+  lobo_glacial: 'pet_lobo_glacial',
+  brote_espinoso: 'pet_brote_espinoso',
+  halcon_voltio: 'pet_halcon_voltio',
+  malakor: 'enemy_malakor',
+  vespera: 'enemy_vespera',
+  korgath: 'enemy_korgath',
+  cuervo_sombra: 'enemy_cuervo_sombra',
+  sabueso_ceniza: 'enemy_sabueso_ceniza',
+  espectro_hielo: 'enemy_espectro_hielo',
+  imp_sombrio: 'enemy_imp_sombrio',
+  acechador_abismo: 'enemy_acechador_abismo',
+  caballero_eclipse: 'enemy_caballero_eclipse',
+};
+
+const FLOATING_UNIT_KINDS = new Set<UnitKind>([
+  'aetherion',
+  'fenix_brasita',
+  'halcon_voltio',
+  'malakor',
+  'cuervo_sombra',
+  'espectro_hielo',
+]);
+
+function getStaticUnitDrawDims(
+  img: HTMLImageElement | null | undefined,
+  drawSize: number,
+): {w: number; h: number} {
+  const box = Math.round(drawSize * 1.06);
+  if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    const aspect = img.naturalWidth / img.naturalHeight;
+    if (aspect >= 1) {
+      return {w: box, h: Math.max(12, Math.round(box / aspect))};
+    }
+    return {w: Math.max(12, Math.round(box * aspect)), h: box};
+  }
+  return {w: box, h: box};
 }
 
 function drawBuildingSpriteOnly(
@@ -3009,12 +3416,11 @@ function drawBuildingSpriteOnly(
   assets: Record<string, HTMLImageElement | null>,
   time = 0,
 ) {
-  if (drawProceduralBuilding(ctx, kind, x, y, time)) {
+  const info = getStaticBuildingSpriteInfo(kind);
+  if (!info) {
+    drawProceduralBuilding(ctx, kind, x, y, time);
     return;
   }
-
-  const info = getStaticBuildingSpriteInfo(kind);
-  if (!info) return;
   drawAsset(
     ctx,
     assets[info.key],
@@ -3023,8 +3429,10 @@ function drawBuildingSpriteOnly(
     info.w,
     info.h,
     (fCtx) => {
-      fCtx.fillStyle = '#64748b';
-      fCtx.fillRect(x - info.w / 2, y - info.h / 2, info.w, info.h);
+      if (!drawProceduralBuilding(fCtx, kind, x, y, time)) {
+        fCtx.fillStyle = '#64748b';
+        fCtx.fillRect(x - info.w / 2, y - info.h / 2, info.w, info.h);
+      }
     },
   );
 }
@@ -3190,9 +3598,20 @@ function drawUnitEntity(
             ? 1.09
             : 1.0;
   const drawSize = Math.round(spec.spriteSize * scaleMult);
-  const bob = u.kind === 'terralith' && Math.hypot(u.vx, u.vy) > 5
-    ? Math.abs(Math.sin(u.bobPhase)) * 4
-    : 0;
+  const staticUnitKey = STATIC_UNIT_SPRITE_KEYS[u.kind];
+  const isFloating = FLOATING_UNIT_KINDS.has(u.kind);
+  const isMoving = Math.hypot(u.vx, u.vy) > 5;
+  const bob = isFloating
+    ? Math.sin(time * 4.6 + u.bobPhase) * 4.5 + 5
+    : (u.kind === 'terralith' || Boolean(staticUnitKey)) && isMoving
+      ? Math.abs(Math.sin(u.bobPhase)) * 3.8
+      : 0;
+  const attackLunge =
+    (u.kind === 'terralith' || Boolean(staticUnitKey)) && u.attackAnimTimer > 0
+      ? Math.sin(clamp(u.attackAnimTimer / 0.42, 0, 1) * Math.PI) *
+        5.5 *
+        (u.facingRight ? 1 : -1)
+      : 0;
 
   // Live animated silhouette ground shadow matching exact pose & facing direction
   if (u.kind === 'terralith') {
@@ -3211,6 +3630,21 @@ function drawUnitEntity(
       h,
       0.35,
       h * 0.08,
+      !u.facingRight,
+    );
+  } else if (staticUnitKey && assets[staticUnitKey]) {
+    const img = assets[staticUnitKey];
+    const {w, h} = getStaticUnitDrawDims(img, drawSize);
+    drawStaticSpriteShadow(
+      ctx,
+      img,
+      u.x,
+      u.y + 6,
+      w,
+      h,
+      isFloating ? 0.25 : 0.34,
+      h * 0.05,
+      !u.facingRight,
     );
   } else {
     drawProjectedSilhouetteShadow(
@@ -3329,6 +3763,27 @@ function drawUnitEntity(
     ctx.setLineDash([]);
   }
 
+  // Hero regal aura ring + crown badge
+  if (spec.isHero) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 5 + u.bobPhase);
+    ctx.strokeStyle =
+      u.faction === 'blue'
+        ? `rgba(251, 191, 36, ${0.7 + pulse * 0.3})`
+        : `rgba(244, 63, 94, ${0.75 + pulse * 0.25})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(
+      u.x,
+      u.y + 5,
+      Math.max(5, u.radius * 1.32),
+      Math.max(4, u.radius * 0.72),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
   // Green selection ring
   if (isSelected) {
     const pulse = 1 + Math.sin(time * 7) * 0.06;
@@ -3348,7 +3803,7 @@ function drawUnitEntity(
   }
 
   // Draw sprite (dynamic horizontal flip when facing left — base assets face right)
-  const drawX = u.x - drawSize / 2;
+  const drawX = u.x + attackLunge - drawSize / 2;
   const drawY = u.y - drawSize * 0.78 - bob;
 
   ctx.save();
@@ -3386,6 +3841,27 @@ function drawUnitEntity(
   // Geometric elemental badge (colorblind accessibility + instant readability)
   drawElementBadge(ctx, u.x + u.radius * 0.85, u.y - drawSize * 0.56, u.element);
 
+  // Hero golden/crimson star crown above unit
+  if (spec.isHero) {
+    ctx.save();
+    ctx.fillStyle = u.faction === 'blue' ? '#fde047' : '#f43f5e';
+    ctx.strokeStyle = '#090d0a';
+    ctx.lineWidth = 1.5;
+    const cy = u.y - drawSize * 0.78 - 17;
+    ctx.beginPath();
+    ctx.moveTo(u.x - 7, cy + 4);
+    ctx.lineTo(u.x - 5, cy - 3);
+    ctx.lineTo(u.x - 1, cy + 1);
+    ctx.lineTo(u.x, cy - 5);
+    ctx.lineTo(u.x + 1, cy + 1);
+    ctx.lineTo(u.x + 5, cy - 3);
+    ctx.lineTo(u.x + 7, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Health bar (shown when damaged or selected)
   if (u.hp < u.maxHp || isSelected) {
     const bw = Math.max(32, u.radius * 1.9);
@@ -3415,6 +3891,23 @@ function renderUnitSpriteGraphic(
   spriteRenderers: Record<string, SpriteRenderer>,
   time = 0,
 ) {
+  const staticKey = STATIC_UNIT_SPRITE_KEYS[u.kind];
+  if (staticKey) {
+    const img = assets[staticKey];
+    const {w, h} = getStaticUnitDrawDims(img, size);
+    const ox = x + (size - w) / 2;
+    const oy = y + size * 0.86 - h;
+    drawAsset(ctx, img, ox, oy, w, h, (fCtx) => {
+      if (isProceduralUnitKind(u.kind)) {
+        drawProceduralUnit(fCtx, u, x, y, size, time);
+      } else {
+        fCtx.fillStyle = u.faction === 'blue' ? THEME.blueFaction : THEME.redFaction;
+        fCtx.fillRect(x + 8, y + 8, size - 16, size - 16);
+      }
+    });
+    return;
+  }
+
   if (isProceduralUnitKind(u.kind)) {
     drawProceduralUnit(ctx, u, x, y, size, time);
     return;

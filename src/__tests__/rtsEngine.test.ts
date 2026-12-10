@@ -3,11 +3,14 @@ import {
   BASTION_HEAL_RADIUS,
   BUILDING_SPECS,
   ERA_SPECS,
+  PET_RESPAWN_TIME,
   TOTAL_LEVELS,
   UNIT_SPECS,
   UPGRADE_SPECS,
   getConfig,
   getLevelSpec,
+  isHeroUnitKind,
+  isPetUnitKind,
 } from '../constants';
 import {
   advanceFactionEra,
@@ -25,6 +28,7 @@ import {
   placeBuildingAt,
   queueUnitTraining,
   researchFactionUpgrade,
+  reviveFactionHero,
   selectVisibleUnitsOfKind,
   spawnBuilding,
   spawnUnit,
@@ -87,8 +91,8 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
 
       const blueUnits = world.units.filter((u) => u.faction === 'blue');
       const redUnits = world.units.filter((u) => u.faction === 'red');
-      expect(blueUnits).toHaveLength(4); // 3 Brutos + 1 Sparklet
-      expect(redUnits).toHaveLength(4); // 3 Brutos + 1 Draconis
+      expect(blueUnits).toHaveLength(6); // 3 Brutos + 1 Sparklet + 1 Héroe + 1 Mascota
+      expect(redUnits).toHaveLength(6); // 3 Brutos + 1 Diablillo Sombrío + 1 Jefe IA + 1 Mascota IA
 
       const blueWorkers = blueUnits.filter((u) => u.kind === 'bruto');
       expect(blueWorkers).toHaveLength(3);
@@ -107,8 +111,10 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       const hud = buildHudSnapshot(world);
 
       expect(hud.era).toBe(1);
-      expect(hud.pop).toBe(4);
+      expect(hud.pop).toBe(5); // 3 Brutos + 1 Sparklet + 1 Héroe (la Mascota no ocupa población)
       expect(hud.maxPop).toBe(getConfig('basePopulationCap'));
+      expect(hud.heroAlive).toBe(true);
+      expect(hud.petAlive).toBe(true);
       expect(hud.hasDojo).toBe(false);
       expect(hud.hasLab).toBe(false);
       expect(hud.selection.kind).toBe('building');
@@ -571,6 +577,77 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       const lastA = wForestA.resources[wForestA.resources.length - 1];
       const lastB = wForestB.resources[wForestB.resources.length - 1];
       expect(lastA.x !== lastB.x || lastA.y !== lastB.y).toBe(true);
+    });
+
+    it('inicia con el Héroe y Mascota elegidos (no aleatorios), IA con Jefe/Mascota y tropas exclusivas', () => {
+      const world = createInitialWorld(
+        1280,
+        720,
+        1,
+        'bosque',
+        4242,
+        'nerida',
+        'lobo_glacial',
+      );
+
+      const blueHero = world.units.find(
+        (u) => u.faction === 'blue' && isHeroUnitKind(u.kind),
+      );
+      const bluePet = world.units.find(
+        (u) => u.faction === 'blue' && isPetUnitKind(u.kind),
+      );
+      const redHero = world.units.find(
+        (u) => u.faction === 'red' && isHeroUnitKind(u.kind),
+      );
+      const redPet = world.units.find(
+        (u) => u.faction === 'red' && isPetUnitKind(u.kind),
+      );
+
+      expect(blueHero?.kind).toBe('nerida');
+      expect(bluePet?.kind).toBe('lobo_glacial');
+      expect(bluePet?.ownerHeroId).toBe(blueHero?.id);
+
+      // La IA tiene Héroe Jefe, Mascota Sombría y tropas exclusivas distintas al jugador
+      expect(redHero?.kind).toBe('malakor');
+      expect(redPet?.kind).toBe('cuervo_sombra');
+      expect(
+        world.units.some((u) => u.faction === 'red' && u.kind === 'imp_sombrio'),
+      ).toBe(true);
+
+      // Si cae la Mascota mientras el Héroe sigue vivo, reaparece tras PET_RESPAWN_TIME
+      world.units = world.units.filter((u) => u.id !== bluePet!.id);
+      stepWorld(world, PET_RESPAWN_TIME + 1.5, 0.2);
+      const respawnedPet = world.units.find(
+        (u) => u.faction === 'blue' && isPetUnitKind(u.kind),
+      );
+      expect(respawnedPet?.kind).toBe('lobo_glacial');
+
+      // Si cae el Héroe, puede revivirse desde el Bastión
+      world.factions.blue.resources = {bayas: 500, madera: 500, piedra: 500, polvo: 500};
+      world.units = world.units.filter((u) => u.id !== blueHero!.id);
+      expect(reviveFactionHero(world, 'blue')).toBe(true);
+      stepWorld(world, UNIT_SPECS.nerida.trainTime + 1, 0.1);
+      expect(
+        world.units.some((u) => u.faction === 'blue' && u.kind === 'nerida'),
+      ).toBe(true);
+    });
+
+    it('la mascota Brote Espinoso cura automáticamente a su Héroe herido', () => {
+      const world = createInitialWorld(
+        1280,
+        720,
+        1,
+        'bosque',
+        1010,
+        'sylvan',
+        'brote_espinoso',
+      );
+      const hero = world.units.find(
+        (u) => u.faction === 'blue' && u.kind === 'sylvan',
+      )!;
+      hero.hp = 120;
+      stepWorld(world, 2.5, 0.05);
+      expect(hero.hp).toBeGreaterThan(120);
     });
   });
 });

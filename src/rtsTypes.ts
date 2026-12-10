@@ -2,9 +2,13 @@ import {
   BiomeId,
   BuildingKind,
   ElementType,
+  EnemyHeroId,
+  EnemyPetId,
   EraLevel,
   Faction,
+  HeroId,
   MapTypeId,
+  PetId,
   ResourceCost,
   ResourceType,
   UnitKind,
@@ -52,6 +56,7 @@ export interface RTSUnit {
   hitFlashTimer: number;
   healEffectTimer: number;
   slowTimer: number;
+  ownerHeroId?: string | null;
   animState: SpriteAnimationState;
   bobPhase: number;
 }
@@ -156,6 +161,9 @@ export interface FactionState {
   resources: ResourceCost;
   era: EraLevel;
   upgrades: Record<UpgradeId, boolean>;
+  heroKind: HeroId | EnemyHeroId;
+  petKind: PetId | EnemyPetId;
+  petRespawnTimer: number;
   unitsCreated: number;
   enemiesDefeated: number;
   buildingsBuilt: number;
@@ -239,6 +247,11 @@ export interface HudSnapshot {
   hasSantuario: boolean;
   hasLab: boolean;
   hasObelisco: boolean;
+  heroKind: HeroId;
+  petKind: PetId;
+  heroAlive: boolean;
+  petAlive: boolean;
+  heroTraining: boolean;
   time: number;
   score: number;
   placementKind: BuildingKind | null;
