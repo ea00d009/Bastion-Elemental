@@ -21,6 +21,10 @@ android/captures/
 *.jks
 *.keystore
 
+# Testing / Playwright
+test-results/
+playwright-report/
+
 # Logs y archivos del sistema
 *.log
 npm-debug.log*

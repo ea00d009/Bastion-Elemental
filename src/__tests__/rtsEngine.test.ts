@@ -1,0 +1,390 @@
+import {describe, expect, it} from 'vitest';
+import {
+  BASTION_HEAL_RADIUS,
+  BUILDING_SPECS,
+  ERA_SPECS,
+  UNIT_SPECS,
+  UPGRADE_SPECS,
+  getConfig,
+} from '../constants';
+import {
+  advanceFactionEra,
+  buildHudSnapshot,
+  canAfford,
+  computeUnitStats,
+  createInitialWorld,
+  createSpriteRenderers,
+  getElementalMultiplier,
+  getFactionPop,
+  getFogStateAt,
+  isPlacementValid,
+  issueContextualOrder,
+  placeBuildingAt,
+  queueUnitTraining,
+  researchFactionUpgrade,
+  spawnBuilding,
+  spawnUnit,
+  spendResources,
+  updateFogOfWar,
+  updateWorld,
+} from '../rtsEngine';
+import type {RTSWorld} from '../rtsTypes';
+
+function stepWorld(
+  world: RTSWorld,
+  seconds: number,
+  dt = 0.1,
+  assistOn = false,
+) {
+  const renderers = createSpriteRenderers();
+  const steps = Math.ceil(seconds / dt);
+  for (let i = 0; i < steps; i++) {
+    updateWorld(world, dt, renderers, assistOn);
+    if (world.outcome !== 'none') break;
+  }
+}
+
+function findValidSpotNear(
+  world: RTSWorld,
+  kind: 'refugio' | 'dojo' | 'laboratorio' | 'torre',
+  originX: number,
+  originY: number,
+  faction: 'blue' | 'red' = 'blue',
+): {x: number; y: number} {
+  for (let radius = 120; radius <= 380; radius += 25) {
+    for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 8) {
+      const x = Math.round(originX + Math.cos(angle) * radius);
+      const y = Math.round(originY + Math.sin(angle) * radius);
+      if (isPlacementValid(world, kind, x, y, faction)) {
+        return {x, y};
+      }
+    }
+  }
+  throw new Error(`No valid placement spot found for ${kind}`);
+}
+
+describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
+  describe('Inicialización del mundo y Niebla de Guerra', () => {
+    it('crea ambos bastiones, tropas iniciales y asigna obreros automáticamente', () => {
+      const world = createInitialWorld(1280, 720);
+
+      const blueBastion = world.buildings.find(
+        (b) => b.faction === 'blue' && b.kind === 'bastion',
+      );
+      const redBastion = world.buildings.find(
+        (b) => b.faction === 'red' && b.kind === 'bastion',
+      );
+
+      expect(blueBastion).toBeDefined();
+      expect(redBastion).toBeDefined();
+      expect(blueBastion!.hp).toBe(getConfig('bastionMaxHp'));
+      expect(redBastion!.hp).toBe(getConfig('bastionMaxHp'));
+      expect(world.selectedBuildingId).toBe(blueBastion!.id);
+
+      const blueUnits = world.units.filter((u) => u.faction === 'blue');
+      const redUnits = world.units.filter((u) => u.faction === 'red');
+      expect(blueUnits).toHaveLength(4); // 3 Brutos + 1 Sparklet
+      expect(redUnits).toHaveLength(4); // 3 Brutos + 1 Draconis
+
+      const blueWorkers = blueUnits.filter((u) => u.kind === 'bruto');
+      expect(blueWorkers).toHaveLength(3);
+      for (const worker of blueWorkers) {
+        expect(worker.order).toBe('gather');
+        expect(worker.targetResourceId).not.toBeNull();
+      }
+
+      // Niebla de guerra: base azul visible (2), base roja sin explorar (0)
+      expect(getFogStateAt(world, blueBastion!.x, blueBastion!.y)).toBe(2);
+      expect(getFogStateAt(world, redBastion!.x, redBastion!.y)).toBe(0);
+    });
+
+    it('genera un HudSnapshot coherente desde el inicio', () => {
+      const world = createInitialWorld(1280, 720);
+      const hud = buildHudSnapshot(world);
+
+      expect(hud.era).toBe(1);
+      expect(hud.pop).toBe(4);
+      expect(hud.maxPop).toBe(getConfig('basePopulationCap'));
+      expect(hud.hasDojo).toBe(false);
+      expect(hud.hasLab).toBe(false);
+      expect(hud.selection.kind).toBe('building');
+      expect(hud.selection.buildingKind).toBe('bastion');
+    });
+  });
+
+  describe('Economía, recursos y población', () => {
+    it('evalúa y descuenta los 4 recursos correctamente', () => {
+      const pool = {bayas: 100, madera: 80, piedra: 50, polvo: 40};
+      expect(canAfford(pool, {bayas: 100, madera: 80, piedra: 50, polvo: 40})).toBe(true);
+      expect(canAfford(pool, {bayas: 101, madera: 0, piedra: 0, polvo: 0})).toBe(false);
+
+      spendResources(pool, {bayas: 35, madera: 20, piedra: 10, polvo: 15});
+      expect(pool).toEqual({bayas: 65, madera: 60, piedra: 40, polvo: 25});
+    });
+
+    it('los Brutos recolectan y depositan recursos en el Bastión Azul al avanzar el tiempo', () => {
+      const world = createInitialWorld(1280, 720);
+      const initialTotal =
+        world.factions.blue.resources.bayas +
+        world.factions.blue.resources.madera +
+        world.factions.blue.resources.piedra +
+        world.factions.blue.resources.polvo;
+
+      stepWorld(world, 15, 0.1);
+
+      const afterTotal =
+        world.factions.blue.resources.bayas +
+        world.factions.blue.resources.madera +
+        world.factions.blue.resources.piedra +
+        world.factions.blue.resources.polvo;
+
+      expect(afterTotal).toBeGreaterThan(initialTotal);
+      expect(world.score).toBeGreaterThan(0);
+    });
+
+    it('construir un Refugio aumenta el tope de población en +5 solo al finalizar', () => {
+      const world = createInitialWorld(1280, 720);
+      const blueBastion = world.buildings.find(
+        (b) => b.faction === 'blue' && b.kind === 'bastion',
+      )!;
+      const baseMax = getFactionPop(world, 'blue').maxPop;
+
+      const spot = findValidSpotNear(world, 'refugio', blueBastion.x, blueBastion.y);
+      expect(placeBuildingAt(world, 'blue', 'refugio', spot.x, spot.y)).toBe(true);
+
+      // Mientras está en construcción aún no suma capacidad
+      expect(getFactionPop(world, 'blue').maxPop).toBe(baseMax);
+
+      // Simulamos hasta que el Bruto termine el Refugio
+      stepWorld(world, 15, 0.1);
+      const refugio = world.buildings.find(
+        (b) => b.faction === 'blue' && b.kind === 'refugio',
+      )!;
+      expect(refugio.underConstruction).toBe(false);
+      expect(getFactionPop(world, 'blue').maxPop).toBe(
+        baseMax + getConfig('refugioPopBonus'),
+      );
+    });
+  });
+
+  describe('Colocación de edificios, Eras y Evoluciones', () => {
+    it('impide construir en niebla sin explorar o edificios bloqueados por Era', () => {
+      const world = createInitialWorld(1280, 720);
+      const blueBastion = world.buildings.find(
+        (b) => b.faction === 'blue' && b.kind === 'bastion',
+      )!;
+      const redBastion = world.buildings.find(
+        (b) => b.faction === 'red' && b.kind === 'bastion',
+      )!;
+
+      // En niebla sin explorar (cerca de base roja)
+      expect(isPlacementValid(world, 'refugio', redBastion.x - 150, redBastion.y + 150, 'blue')).toBe(
+        false,
+      );
+
+      // Laboratorio requiere Era II
+      world.factions.blue.resources = {bayas: 999, madera: 999, piedra: 999, polvo: 999};
+      const spot = findValidSpotNear(world, 'laboratorio', blueBastion.x, blueBastion.y);
+      expect(placeBuildingAt(world, 'blue', 'laboratorio', spot.x, spot.y)).toBe(false);
+    });
+
+    it('permite avanzar de Era I -> II -> III e investigar Evoluciones Major y Rex retroactivamente', () => {
+      const world = createInitialWorld(1280, 720);
+      world.factions.blue.resources = {bayas: 3000, madera: 3000, piedra: 3000, polvo: 3000};
+
+      const draconis = spawnUnit(world, 'blue', 'draconis', 500, 1500);
+      const bruto = world.units.find((u) => u.faction === 'blue' && u.kind === 'bruto')!;
+      const baseHp = draconis.maxHp;
+      const baseAtk = draconis.attack;
+
+      // En Era I no se puede investigar evo_major ni evo_rex
+      expect(researchFactionUpgrade(world, 'blue', 'evo_major')).toBe(false);
+
+      // Avance a Era II
+      expect(advanceFactionEra(world, 'blue')).toBe(true);
+      expect(world.factions.blue.era).toBe(2);
+
+      // No se puede saltar directo a evo_rex sin evo_major (ni en Era II)
+      expect(researchFactionUpgrade(world, 'blue', 'evo_rex')).toBe(false);
+
+      // Investigar Evolución Major
+      expect(researchFactionUpgrade(world, 'blue', 'evo_major')).toBe(true);
+      expect(draconis.evoStage).toBe(1);
+      expect(draconis.maxHp).toBeGreaterThan(baseHp);
+      expect(draconis.attack).toBeGreaterThan(baseAtk);
+      expect(bruto.evoStage).toBe(0); // Bruto no evoluciona
+
+      // Avance a Era III e investigación de Evolución Rex
+      expect(advanceFactionEra(world, 'blue')).toBe(true);
+      expect(world.factions.blue.era).toBe(3);
+      expect(advanceFactionEra(world, 'blue')).toBe(false); // Ya está en Era máxima
+
+      const majorHp = draconis.maxHp;
+      expect(researchFactionUpgrade(world, 'blue', 'evo_rex')).toBe(true);
+      expect(draconis.evoStage).toBe(2);
+      expect(draconis.maxHp).toBeGreaterThan(majorHp);
+
+      const expectedStats = computeUnitStats(world, 'blue', 'draconis', 2, false);
+      expect(draconis.maxHp).toBe(expectedStats.maxHp);
+      expect(draconis.attack).toBe(expectedStats.attack);
+    });
+
+    it('respeta la Era requerida y el límite de cola (5) al entrenar unidades', () => {
+      const world = createInitialWorld(1280, 720);
+      world.factions.blue.resources = {bayas: 2000, madera: 2000, piedra: 2000, polvo: 2000};
+
+      const dojo = spawnBuilding(world, 'blue', 'dojo', 620, 1550, false);
+
+      // Terralith bloqueado en Era I
+      expect(queueUnitTraining(world, 'blue', dojo.id, 'terralith')).toBe(false);
+
+      // Encolar hasta 5 unidades (pop inicial 4 + 5 = 9 <= 10)
+      for (let i = 0; i < 5; i++) {
+        expect(queueUnitTraining(world, 'blue', dojo.id, 'draconis')).toBe(true);
+      }
+      // 6ta en cola rechazada por límite de cola = 5
+      expect(queueUnitTraining(world, 'blue', dojo.id, 'draconis')).toBe(false);
+
+      // Al avanzar el tiempo del entrenamiento, aparece al menos un Draconis
+      stepWorld(world, UNIT_SPECS.draconis.trainTime + 0.5, 0.1);
+      const blueDraconis = world.units.filter(
+        (u) => u.faction === 'blue' && u.kind === 'draconis',
+      );
+      expect(blueDraconis.length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('Combate, Triángulo Elemental, Torres y Curación', () => {
+    it('calcula correctamente los multiplicadores del triángulo elemental y asedio', () => {
+      expect(getElementalMultiplier('fire', 'plant', false).mult).toBe(1.5);
+      expect(getElementalMultiplier('water', 'fire', false).mult).toBe(1.5);
+      expect(getElementalMultiplier('plant', 'water', false).mult).toBe(1.5);
+      expect(getElementalMultiplier('fire', 'water', false).mult).toBe(1.0);
+      expect(getElementalMultiplier('lightning', 'fire', false).mult).toBe(1.0);
+      expect(getElementalMultiplier('siege', 'worker', true).mult).toBe(2.5);
+      expect(getElementalMultiplier('siege', 'fire', false).mult).toBe(1.0);
+    });
+
+    it('el Bastión cura unidades aliadas heridas dentro de su radio', () => {
+      const world = createInitialWorld(1280, 720);
+      const blueBastion = world.buildings.find(
+        (b) => b.faction === 'blue' && b.kind === 'bastion',
+      )!;
+      const wounded = spawnUnit(
+        world,
+        'blue',
+        'draconis',
+        blueBastion.x + BASTION_HEAL_RADIUS * 0.5,
+        blueBastion.y,
+      );
+      wounded.hp = 50;
+
+      stepWorld(world, 3, 0.1);
+      expect(wounded.hp).toBeGreaterThan(50);
+    });
+
+    it('la Torre Energética ataca automáticamente a enemigos en rango', () => {
+      const world = createInitialWorld(1280, 720);
+      const tower = spawnBuilding(world, 'blue', 'torre', 1200, 1000, false);
+      const enemy = spawnUnit(world, 'red', 'draconis', 1320, 1000);
+      const startHp = enemy.hp;
+
+      stepWorld(world, 2.5, 0.05);
+      expect(enemy.hp).toBeLessThan(startHp);
+      expect(tower.hp).toBeGreaterThan(0);
+    });
+
+    it('issueContextualOrder emite órdenes de ataque, movimiento y recolección', () => {
+      const world = createInitialWorld(1280, 720);
+      const scout = world.units.find(
+        (u) => u.faction === 'blue' && u.kind === 'sparklet',
+      )!;
+      world.selectedUnitIds = [scout.id];
+
+      // Orden de movimiento a terreno despejado
+      expect(issueContextualOrder(world, scout.x + 120, scout.y - 60)).toBe(true);
+      expect(scout.order).toBe('move');
+
+      // Colocar enemigo visible al lado y ordenar ataque
+      const enemy = spawnUnit(world, 'red', 'draconis', scout.x + 50, scout.y);
+      updateFogOfWar(world);
+      expect(issueContextualOrder(world, enemy.x, enemy.y)).toBe(true);
+      expect(scout.order).toBe('attack');
+      expect(scout.targetEntityId).toBe(enemy.id);
+    });
+  });
+
+  describe('Condiciones de Victoria/Derrota y Simulación Headless de la IA', () => {
+    it('detecta victoria cuando cae el Bastión Rojo y derrota cuando cae el Azul', () => {
+      const worldWin = createInitialWorld(1280, 720);
+      const redBastion = worldWin.buildings.find(
+        (b) => b.faction === 'red' && b.kind === 'bastion',
+      )!;
+      // Colocamos Terraliths azules golpeando al Bastión Rojo casi destruido
+      redBastion.hp = 20;
+      const siege = spawnUnit(
+        worldWin,
+        'blue',
+        'terralith',
+        redBastion.x - 100,
+        redBastion.y,
+      );
+      siege.order = 'attack';
+      siege.targetEntityId = redBastion.id;
+
+      stepWorld(worldWin, 3, 0.05);
+      expect(worldWin.outcome).toBe('victory');
+      expect(worldWin.score).toBeGreaterThanOrEqual(1500);
+
+      // Escenario derrota
+      const worldLose = createInitialWorld(1280, 720);
+      const blueBastion = worldLose.buildings.find(
+        (b) => b.faction === 'blue' && b.kind === 'bastion',
+      )!;
+      blueBastion.hp = 15;
+      const attacker = spawnUnit(
+        worldLose,
+        'red',
+        'draconis',
+        blueBastion.x + 70,
+        blueBastion.y,
+      );
+      attacker.order = 'attack';
+      attacker.targetEntityId = blueBastion.id;
+
+      stepWorld(worldLose, 3, 0.05);
+      expect(worldLose.outcome).toBe('defeat');
+    });
+
+    it('simula 120 segundos headless: la IA Roja construye su Dojo, entrena tropas y mantiene el mundo estable', () => {
+      const world = createInitialWorld(1280, 720);
+
+      // 120 segundos simulados en ~1200 ticks sin UI
+      stepWorld(world, 120, 0.1);
+
+      // La IA Roja debe haber expandido su economía y construido su Dojo
+      const redDojo = world.buildings.find(
+        (b) => b.faction === 'red' && b.kind === 'dojo',
+      );
+      expect(redDojo).toBeDefined();
+      expect(world.factions.red.unitsCreated).toBeGreaterThan(4);
+      expect(world.ai.waveCount).toBeGreaterThanOrEqual(1);
+
+      // Integridad numérica: ninguna entidad con NaN ni fuera de límites
+      for (const u of world.units) {
+        expect(Number.isFinite(u.x)).toBe(true);
+        expect(Number.isFinite(u.y)).toBe(true);
+        expect(Number.isFinite(u.hp)).toBe(true);
+        expect(u.x).toBeGreaterThanOrEqual(0);
+        expect(u.x).toBeLessThanOrEqual(world.width);
+        expect(u.y).toBeGreaterThanOrEqual(0);
+        expect(u.y).toBeLessThanOrEqual(world.height);
+      }
+
+      // Verificación de consistencia de costos de configuración
+      expect(ERA_SPECS[2].cost.bayas).toBeGreaterThan(0);
+      expect(BUILDING_SPECS.dojo.cost.madera).toBeGreaterThan(0);
+      expect(UPGRADE_SPECS.evo_rex.requires).toBe('evo_major');
+    });
+  });
+});
