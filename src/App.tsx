@@ -7,19 +7,29 @@ import {
   Menu,
   Pause,
   Play,
-  RotateCw,
   Shield,
   Sparkles,
-  Trophy,
   Volume2,
   VolumeX,
-  X,
   Zap,
 } from 'lucide-react';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {MatchSummaryModal} from './components/MatchSummaryModal';
+import {PerfOverlay} from './components/PerfOverlay';
+import {SettingsPauseModal} from './components/SettingsPauseModal';
+import {
+  SynergyBanner,
+  type SynergyBannerIconKind,
+} from './components/SynergyBanner';
+import {
+  SynergyTooltip,
+  type SynergyGuideEntry,
+} from './components/SynergyTooltip';
+import {TrailingHealthBar} from './components/TrailingHealthBar';
 import {
   BUILDING_SPECS,
   BuildingKind,
+  ElementType,
   ERA_SPECS,
   EraLevel,
   getConfig,
@@ -56,6 +66,7 @@ import {
   issueContextualOrder,
   placeBuildingAt,
   queueUnitTraining,
+  releaseWorldResources,
   renderBattlefield,
   renderMinimap,
   researchFactionUpgrade,
@@ -65,12 +76,20 @@ import {
 } from './rtsEngine';
 import {HudSnapshot, RTSWorld} from './rtsTypes';
 import {SpriteRenderer} from './SpriteRenderer';
+import {type AudioPrefs, sfxEngine} from './systems/audioSfx';
+import {REACTION_LIST} from './systems/elementalReactions';
+import {FrameLoopController, perfTelemetry} from './systems/perfEngine';
+import {
+  commitMatchToProfile,
+  loadPlayerProfile,
+  updatePlayerPrefs,
+} from './systems/playerProfile';
+import {setVfxPreferences} from './systems/vfxJuice';
+import type {WaveEventType} from './systems/waveEvents';
 import {createTouchState, useTouchMode, useTouchReset} from './TouchControls';
 import BackgroundMusic from './utils/BackgroundMusic';
 import {
   clamp,
-  createFixedStepper,
-  formatTime,
   gameAudio,
   GameState,
   MenuOverlay,
@@ -90,6 +109,41 @@ import {
 const BACKGROUND_MUSIC_URL = 'assets/audio/bgm_battlefield.mp3';
 const BEST_SCORE_STORAGE_KEY = 'bastion_elemental_best_score_v1';
 const COMPLETED_LEVELS_STORAGE_KEY = 'bastion_elemental_completed_levels_v1';
+
+const ELEMENT_FORMULA_LABELS: Record<ElementType | 'any', string> = {
+  fire: 'Fuego',
+  water: 'Agua',
+  plant: 'Planta',
+  lightning: 'Rayo',
+  siege: 'Asedio',
+  arcane: 'Arcano',
+  worker: 'Constructor',
+  any: 'Elemento',
+};
+
+const SYNERGY_GUIDE_ITEMS: SynergyGuideEntry[] = REACTION_LIST.map((rx) => ({
+  id: rx.id,
+  name: rx.name,
+  elements: [rx.elements[0], rx.elements[1]],
+  formula: `${ELEMENT_FORMULA_LABELS[rx.elements[0]]} + ${ELEMENT_FORMULA_LABELS[rx.elements[1]]}`,
+  effect: rx.shortDescription,
+  color: rx.color,
+}));
+
+function getWaveEventIcon(type: WaveEventType): SynergyBannerIconKind {
+  switch (type) {
+    case 'tormenta_eclipse':
+      return 'storm';
+    case 'asalto_elite':
+      return 'elite';
+    case 'lluvia_polvo':
+      return 'polvo';
+    case 'campeon_abisal':
+      return 'boss';
+    default:
+      return 'spark';
+  }
+}
 
 const CONSTRUCTIBLE_BUILDINGS: BuildingKind[] = [
   'refugio',
@@ -128,32 +182,49 @@ function formatCostShort(cost: ResourceCost): string {
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const minimapRef = useRef<HTMLCanvasElement>(null);
-  const stepperRef = useRef<ReturnType<typeof createFixedStepper>>();
+  const frameLoopRef = useRef<FrameLoopController | null>(null);
   const terrainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const spriteRenderersRef = useRef<Record<string, SpriteRenderer> | null>(
     null,
   );
   const worldRef = useRef<RTSWorld | null>(null);
+  const initialProfileRef = useRef(loadPlayerProfile());
 
-  // --- GLOBAL PAUSE / MENU / SPEED STATE ---
+  // --- GLOBAL PAUSE / MENU / SPEED / AUDIO / ACCESSIBILITY STATE ---
   const lastCancelRef = useRef(false);
+  const matchCommittedRef = useRef(false);
   const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
   const [isSimPaused, setIsSimPaused] = useState(false);
-  const [simSpeed, setSimSpeed] = useState<1 | 2>(1);
-  const [isSfxMuted, setIsSfxMuted] = useState(false);
-  const [isMusicMuted, setIsMusicMuted] = useState(false);
+  const [simSpeed, setSimSpeed] = useState<1 | 2>(
+    () => initialProfileRef.current.prefs.defaultSpeed,
+  );
+  const [audioPrefs, setAudioPrefs] = useState<AudioPrefs>(() =>
+    sfxEngine.getPrefs(),
+  );
+  const [reduceMotion, setReduceMotion] = useState<boolean>(
+    () => initialProfileRef.current.prefs.reduceMotion,
+  );
+  const [reduceParticles, setReduceParticles] = useState<boolean>(
+    () => initialProfileRef.current.prefs.reduceParticles,
+  );
   const [assistOn, setAssistOn] = useState(false);
   const [touchBoxMode, setTouchBoxMode] = useState(false);
   const [bestScore, setBestScore] = useState<number>(() => {
+    const profileBest = initialProfileRef.current.bestScore;
     try {
       const saved = window.localStorage.getItem(BEST_SCORE_STORAGE_KEY);
-      return saved ? Math.max(0, Number(saved) || 0) : 0;
+      const legacyBest = saved ? Math.max(0, Number(saved) || 0) : 0;
+      return Math.max(profileBest, legacyBest);
     } catch {
-      return 0;
+      return profileBest;
     }
   });
+  const [matchSummaryMeta, setMatchSummaryMeta] = useState<{
+    isNewRecord: boolean;
+    bestScore: number;
+  }>({isNewRecord: false, bestScore: initialProfileRef.current.bestScore});
   const [completedLevels, setCompletedLevels] = useState<number[]>(() => {
     try {
       const raw = window.localStorage.getItem(COMPLETED_LEVELS_STORAGE_KEY);
@@ -174,6 +245,12 @@ export default function App() {
   isSimPausedRef.current = isSimPaused;
   const simSpeedRef = useRef(simSpeed);
   simSpeedRef.current = simSpeed;
+  const reduceMotionRef = useRef(reduceMotion);
+  reduceMotionRef.current = reduceMotion;
+  const reduceParticlesRef = useRef(reduceParticles);
+  reduceParticlesRef.current = reduceParticles;
+  const bestScoreRef = useRef(bestScore);
+  bestScoreRef.current = bestScore;
   const assistOnRef = useRef(assistOn);
   assistOnRef.current = assistOn;
   const touchBoxModeRef = useRef(touchBoxMode);
@@ -189,10 +266,12 @@ export default function App() {
   const canvasWidth = getConfig('baseCanvasWidth') as number;
   const canvasHeight = getConfig('baseCanvasHeight') as number;
 
-  if (!stepperRef.current) {
-    const stepMs = getConfig('stepMs');
-    const maxSubSteps = getConfig('maxSubSteps');
-    stepperRef.current = createFixedStepper(stepMs, maxSubSteps);
+  if (!frameLoopRef.current) {
+    frameLoopRef.current = new FrameLoopController({
+      maxDt: 0.05,
+      fixedStepSec: getConfig('stepMs') / 1000,
+      maxSubSteps: getConfig('maxSubSteps'),
+    });
   }
   if (!spriteRenderersRef.current) {
     spriteRenderersRef.current = createSpriteRenderers();
@@ -210,10 +289,38 @@ export default function App() {
     };
   }, []);
 
-  // Configure initial SFX volume
+  // Subscribe to persistent procedural audio preferences & unlock Web Audio on first gesture
   useEffect(() => {
-    gameAudio.setVolume(getConfig('defaultSfxVolume'));
+    const unsubscribe = sfxEngine.subscribe((next) => {
+      setAudioPrefs(next);
+    });
+    const unlockOnce = () => {
+      sfxEngine.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, {
+      once: true,
+      passive: true,
+    });
+    window.addEventListener('keydown', unlockOnce, {
+      once: true,
+      passive: true,
+    });
+    return () => {
+      unsubscribe();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
   }, []);
+
+  // Keep world VFX accessibility preferences in sync whenever toggled
+  useEffect(() => {
+    if (worldRef.current) {
+      setVfxPreferences(worldRef.current.vfx, {
+        reduceMotion,
+        reduceParticles,
+      });
+    }
+  }, [reduceMotion, reduceParticles]);
 
   // Responsive layout hint (never used to gate touch controls or keyboard)
   const isMobileLayout = useIsMobile();
@@ -239,13 +346,24 @@ export default function App() {
   const [selectedLevel, setSelectedLevel] = useState<number>(startLevel);
   const selectedLevelRef = useRef(selectedLevel);
   selectedLevelRef.current = selectedLevel;
-  const [selectedMapType, setSelectedMapType] = useState<MapTypeId>('bosque');
+  const [selectedMapType, setSelectedMapType] = useState<MapTypeId>(() => {
+    const saved = initialProfileRef.current.prefs.lastMap as
+      | MapTypeId
+      | undefined;
+    return saved && SELECTABLE_MAP_TYPES.includes(saved) ? saved : 'bosque';
+  });
   const selectedMapTypeRef = useRef<MapTypeId>(selectedMapType);
   selectedMapTypeRef.current = selectedMapType;
-  const [selectedHero, setSelectedHero] = useState<HeroId>('ignis');
+  const [selectedHero, setSelectedHero] = useState<HeroId>(() => {
+    const saved = initialProfileRef.current.prefs.lastHero as HeroId | undefined;
+    return saved && PLAYER_HERO_IDS.includes(saved) ? saved : 'ignis';
+  });
   const selectedHeroRef = useRef<HeroId>(selectedHero);
   selectedHeroRef.current = selectedHero;
-  const [selectedPet, setSelectedPet] = useState<PetId>('fenix_brasita');
+  const [selectedPet, setSelectedPet] = useState<PetId>(() => {
+    const saved = initialProfileRef.current.prefs.lastPet as PetId | undefined;
+    return saved && PLAYER_PET_IDS.includes(saved) ? saved : 'fenix_brasita';
+  });
   const selectedPetRef = useRef<PetId>(selectedPet);
   selectedPetRef.current = selectedPet;
 
@@ -371,6 +489,9 @@ export default function App() {
       const targetMap = mapTypeOverride ?? selectedMapTypeRef.current;
       const targetHero = heroOverride ?? selectedHeroRef.current;
       const targetPet = petOverride ?? selectedPetRef.current;
+      if (worldRef.current) {
+        releaseWorldResources(worldRef.current);
+      }
       const world = createInitialWorld(
         canvasWidth,
         canvasHeight,
@@ -380,6 +501,10 @@ export default function App() {
         targetHero,
         targetPet,
       );
+      setVfxPreferences(world.vfx, {
+        reduceMotion: reduceMotionRef.current,
+        reduceParticles: reduceParticlesRef.current,
+      });
       worldRef.current = world;
       terrainCanvasRef.current = createTerrainCanvas(
         world.width,
@@ -405,6 +530,12 @@ export default function App() {
     if (!worldRef.current) {
       resetWorldState();
     }
+    return () => {
+      if (worldRef.current) {
+        releaseWorldResources(worldRef.current);
+        worldRef.current = null;
+      }
+    };
   }, [resetWorldState]);
 
   useEffect(() => {
@@ -480,11 +611,13 @@ export default function App() {
       levelStartScoreRef.current = score;
       prevLevelRef.current = clampedLevel;
       runWonRef.current = false;
+      matchCommittedRef.current = false;
+      frameLoopRef.current?.reset();
+      setMatchSummaryMeta({isNewRecord: false, bestScore: bestScoreRef.current});
       setSelectedLevel(clampedLevel);
       setIsGameMenuOpen(false);
       setIsHowToPlayOpen(false);
       setIsSimPaused(false);
-      setSimSpeed(1);
       setTouchBoxMode(false);
       resetWorldState(clampedLevel);
       if (worldRef.current) {
@@ -606,10 +739,17 @@ export default function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        setIsSimPaused((p) => !p);
+        setIsSimPaused((p) => {
+          if (p) frameLoopRef.current?.reset();
+          return !p;
+        });
         gameAudio.playCrispClick();
       } else if (e.key === 'v' || e.key === 'V') {
-        setSimSpeed((s) => (s === 1 ? 2 : 1));
+        setSimSpeed((s) => {
+          const next: 1 | 2 = s === 1 ? 2 : 1;
+          updatePlayerPrefs({defaultSpeed: next});
+          return next;
+        });
         gameAudio.playCrispClick();
       } else if (e.key === 'h' || e.key === 'H') {
         centerOnBastion();
@@ -1070,6 +1210,23 @@ export default function App() {
     // Check Victory / Level Complete / Defeat
     if (world.outcome === 'victory') {
       const finalScore = Math.floor(world.score);
+      if (!matchCommittedRef.current) {
+        matchCommittedRef.current = true;
+        const commit = commitMatchToProfile(
+          world.matchStats,
+          finalScore,
+          true,
+          world.time,
+        );
+        const nextBest = Math.max(bestScoreRef.current, commit.profile.bestScore, finalScore);
+        setMatchSummaryMeta({
+          isNewRecord: commit.isNewRecord,
+          bestScore: nextBest,
+        });
+        if (nextBest > bestScoreRef.current) {
+          setBestScore(nextBest);
+        }
+      }
       setHud(buildHudSnapshot(world));
       setGameState((prev) => ({
         ...prev,
@@ -1080,6 +1237,23 @@ export default function App() {
     }
     if (world.outcome === 'defeat') {
       const finalScore = Math.floor(world.score);
+      if (!matchCommittedRef.current) {
+        matchCommittedRef.current = true;
+        const commit = commitMatchToProfile(
+          world.matchStats,
+          finalScore,
+          false,
+          world.time,
+        );
+        const nextBest = Math.max(bestScoreRef.current, commit.profile.bestScore, finalScore);
+        setMatchSummaryMeta({
+          isNewRecord: commit.isNewRecord,
+          bestScore: nextBest,
+        });
+        if (nextBest > bestScoreRef.current) {
+          setBestScore(nextBest);
+        }
+      }
       setHud(buildHudSnapshot(world));
       setGameState((prev) => ({
         ...prev,
@@ -1139,6 +1313,16 @@ export default function App() {
 
   useEffect(() => {
     let raf = 0;
+    const frameLoop =
+      frameLoopRef.current ??
+      new FrameLoopController({
+        maxDt: 0.05,
+        fixedStepSec: getConfig('stepMs') / 1000,
+        maxSubSteps: getConfig('maxSubSteps'),
+      });
+    frameLoopRef.current = frameLoop;
+    const detachVisibility = frameLoop.attachVisibilityListener();
+
     const loop = (time: number) => {
       // --- GLOBAL ESCAPE / BACK KEY HANDLING ---
       if (inputRef.current) {
@@ -1151,7 +1335,10 @@ export default function App() {
           } else if (isHowToPlayOpenRef.current) {
             setIsHowToPlayOpen(false);
           } else if (currentStatus === 'PLAYING') {
-            setIsGameMenuOpen((open) => !open);
+            setIsGameMenuOpen((open) => {
+              if (open) frameLoop.reset();
+              return !open;
+            });
           } else if (currentStatus === 'START') {
             exitChat({}).catch(() => {});
           } else if (
@@ -1163,16 +1350,31 @@ export default function App() {
         lastCancelRef.current = cancelPressed;
       }
 
-      stepperRef.current?.(time, (dt) => updateRef.current(dt));
+      const step = frameLoop.advance(time);
 
+      const simStart = performance.now();
+      if (step.dt > 0) {
+        updateRef.current(step.dt);
+      }
+      const simMs = performance.now() - simStart;
+
+      const renderStart = performance.now();
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx) drawRef.current(ctx);
+      const renderMs = performance.now() - renderStart;
+
+      if (step.frameTimeMs > 0) {
+        perfTelemetry.recordFrame(step.frameTimeMs, simMs, renderMs);
+      }
 
       raf = requestAnimationFrame(loop);
     };
 
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      detachVisibility();
+    };
   }, []);
 
   const isMusicPlaying =
@@ -1180,14 +1382,6 @@ export default function App() {
 
   const startBtnRef = useAutoFocus<HTMLButtonElement>(
     gameState.status === 'START' && !autoStartPending && assetsReady && !isHowToPlayOpen,
-  );
-  const resumeBtnRef = useAutoFocus<HTMLButtonElement>(
-    isGameMenuOpen && !isHowToPlayOpen,
-  );
-  const endBtnRef = useAutoFocus<HTMLButtonElement>(
-    gameState.status === 'VICTORY' ||
-      gameState.status === 'GAME_OVER' ||
-      gameState.status === 'LEVEL_COMPLETE',
   );
 
   // Contextual actions renderer for bottom-left RTS panel
@@ -1595,9 +1789,11 @@ export default function App() {
       <BackgroundMusic
         url={BACKGROUND_MUSIC_URL}
         isPlaying={isMusicPlaying}
-        isMuted={isMusicMuted}
-        volume={getConfig('defaultMusicVolume')}
+        isMuted={audioPrefs.musicMuted || audioPrefs.muted}
+        volume={clamp(audioPrefs.masterVolume * audioPrefs.musicVolume, 0, 1)}
       />
+
+      <PerfOverlay position="top-left" />
 
       {/* COMPACT TOP HEADER HUD (fits 360px & short landscape; Menu strictly top-right) */}
       <header className="w-full max-w-full overflow-x-hidden flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 px-2 sm:px-3 py-1 bg-[#1b1611] border-b-2 border-[#6e5838] z-20 shrink-0">
@@ -1688,7 +1884,10 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-1 min-w-0">
               <button
                 onClick={() => {
-                  setIsSimPaused((p) => !p);
+                  setIsSimPaused((p) => {
+                    if (p) frameLoopRef.current?.reset();
+                    return !p;
+                  });
                   gameAudio.playCrispClick();
                 }}
                 aria-label={isSimPaused ? 'Reanudar simulación' : 'Pausar simulación'}
@@ -1704,7 +1903,11 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
-                  setSimSpeed((s) => (s === 1 ? 2 : 1));
+                  setSimSpeed((s) => {
+                    const next: 1 | 2 = s === 1 ? 2 : 1;
+                    updatePlayerPrefs({defaultSpeed: next});
+                    return next;
+                  });
                   gameAudio.playCrispClick();
                 }}
                 aria-label="Cambiar velocidad"
@@ -1759,10 +1962,14 @@ export default function App() {
           />
         )}
 
-        {/* Transient Non-Blocking Event / Placement Banner */}
+        {/* Transient Non-Blocking Event / Synergy / Placement Banner */}
         {gameState.status === 'PLAYING' &&
-          (hud?.placementKind || hud?.statusBanner || isSimPaused) && (
-            <div className="absolute top-2 inset-x-0 z-10 pointer-events-none flex justify-center px-2">
+          (hud?.placementKind ||
+            hud?.statusBanner ||
+            hud?.activeWaveEvent ||
+            hud?.recentReaction ||
+            isSimPaused) && (
+            <div className="absolute top-2 inset-x-0 z-10 pointer-events-none flex flex-col items-center gap-1 px-2">
               {hud?.placementKind ? (
                 <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/90 border border-emerald-400 text-emerald-100 text-xs font-bold shadow-lg">
                   <span>
@@ -1786,18 +1993,52 @@ export default function App() {
                     ? 'PAUSA — Toca el botón superior para reanudar'
                     : 'BATALLA EN PAUSA — Pulsa Espacio o Activo para continuar'}
                 </div>
-              ) : hud?.statusBanner ? (
-                <div
-                  className="px-3 py-1 rounded-full bg-[#181410]/90 border text-xs font-bold shadow-lg text-center max-w-lg"
-                  style={{
-                    borderColor: hud.statusBanner.color,
-                    color: hud.statusBanner.color,
-                  }}>
-                  {hud.statusBanner.text}
-                </div>
               ) : null}
+
+              <SynergyBanner
+                waveEvent={
+                  hud?.activeWaveEvent
+                    ? {
+                        id: hud.activeWaveEvent.type,
+                        title: hud.activeWaveEvent.title,
+                        subtitle: hud.activeWaveEvent.subtitle,
+                        color: hud.activeWaveEvent.color,
+                        icon: getWaveEventIcon(hud.activeWaveEvent.type),
+                      }
+                    : null
+                }
+                reactionCallout={
+                  hud?.recentReaction
+                    ? {
+                        id: hud.recentReaction.id,
+                        name: hud.recentReaction.name,
+                        color: hud.recentReaction.color,
+                      }
+                    : null
+                }
+                statusMessage={
+                  !hud?.placementKind && !isSimPaused
+                    ? hud?.statusBanner ?? null
+                    : null
+                }
+                reduceMotion={reduceMotion}
+              />
             </div>
           )}
+
+        {/* Non-Intrusive Top-Right Elemental Synergy & Unit Inspector Popover */}
+        {gameState.status === 'PLAYING' && hud && (
+          <div className="absolute top-2 right-2 z-30">
+            <SynergyTooltip
+              selection={hud.selection}
+              reactions={SYNERGY_GUIDE_ITEMS}
+              mode="combined"
+              align="right"
+              placement="bottom"
+              onInteractSound={() => sfxEngine.playUi('click')}
+            />
+          </div>
+        )}
 
         {/* COMPACT 3-BLOCK RTS COMMAND DOCK & INTERACTIVE MINIMAP */}
         {gameState.status === 'PLAYING' && hud && (
@@ -1833,24 +2074,17 @@ export default function App() {
                 </div>
                 {typeof hud.selection.hp === 'number' &&
                   typeof hud.selection.maxHp === 'number' && (
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <div className="flex-1 h-1.5 bg-stone-800 rounded overflow-hidden">
-                        <div
-                          className="h-full bg-emerald-400"
-                          style={{
-                            width: `${clamp(
-                              (hud.selection.hp / Math.max(1, hud.selection.maxHp)) *
-                                100,
-                              0,
-                              100,
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="text-[9px] text-emerald-200 font-bold">
-                        {hud.selection.hp}/{hud.selection.maxHp}
-                      </span>
-                    </div>
+                    <TrailingHealthBar
+                      hp={hud.selection.hp}
+                      maxHp={hud.selection.maxHp}
+                      entityKey={`${hud.selection.kind}:${hud.selection.title}:${hud.selection.isEnemy ? 'e' : 'a'}`}
+                      element={hud.selection.element}
+                      elementLabel={hud.selection.elementLabel}
+                      size="compact"
+                      isEnemy={hud.selection.isEnemy}
+                      reduceMotion={reduceMotion}
+                      className="mt-1"
+                    />
                   )}
                 {typeof hud.selection.queueCount === 'number' &&
                   hud.selection.queueCount > 0 && (
@@ -1993,6 +2227,7 @@ export default function App() {
                       onClick={() => {
                         setSelectedHero(hid);
                         selectedHeroRef.current = hid;
+                        updatePlayerPrefs({lastHero: hid});
                         resetWorldState(
                           selectedLevelRef.current,
                           selectedMapTypeRef.current,
@@ -2038,6 +2273,7 @@ export default function App() {
                       onClick={() => {
                         setSelectedPet(pid);
                         selectedPetRef.current = pid;
+                        updatePlayerPrefs({lastPet: pid});
                         resetWorldState(
                           selectedLevelRef.current,
                           selectedMapTypeRef.current,
@@ -2085,6 +2321,7 @@ export default function App() {
                       onClick={() => {
                         setSelectedMapType(mt);
                         selectedMapTypeRef.current = mt;
+                        updatePlayerPrefs({lastMap: mt});
                         resetWorldState(selectedLevelRef.current, mt);
                         gameAudio.playCrispClick();
                       }}
@@ -2106,33 +2343,36 @@ export default function App() {
                 type="button"
                 data-testid="start-sfx-toggle"
                 onClick={() => {
-                  const next = gameAudio.toggleMute();
-                  setIsSfxMuted(next);
+                  const next = sfxEngine.toggleMute();
                   if (!next) gameAudio.playCrispClick();
                 }}
                 className={`min-h-[40px] px-2 py-1.5 rounded-lg font-bold text-xs border flex items-center justify-center gap-1 transition-colors ${
-                  isSfxMuted
+                  audioPrefs.muted
                     ? 'bg-[#191511] border-stone-700 text-stone-400 hover:bg-[#241e18]'
                     : 'bg-[#2a2218] hover:bg-[#3b2f21] border-[#7c643e] text-amber-100'
                 }`}>
-                {isSfxMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                <span>SFX: {isSfxMuted ? 'Off' : 'On'}</span>
+                {audioPrefs.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                <span>SFX: {audioPrefs.muted ? 'Off' : 'On'}</span>
               </button>
 
               <button
                 type="button"
                 data-testid="start-music-toggle"
                 onClick={() => {
-                  setIsMusicMuted((m) => !m);
+                  sfxEngine.toggleMusicMute();
                   gameAudio.playCrispClick();
                 }}
                 className={`min-h-[40px] px-2 py-1.5 rounded-lg font-bold text-xs border flex items-center justify-center gap-1 transition-colors ${
-                  isMusicMuted
+                  audioPrefs.musicMuted
                     ? 'bg-[#191511] border-stone-700 text-stone-400 hover:bg-[#241e18]'
                     : 'bg-[#2a2218] hover:bg-[#3b2f21] border-[#7c643e] text-amber-100'
                 }`}>
-                {isMusicMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                <span>Música: {isMusicMuted ? 'Off' : 'On'}</span>
+                {audioPrefs.musicMuted ? (
+                  <VolumeX size={14} />
+                ) : (
+                  <Volume2 size={14} />
+                )}
+                <span>Música: {audioPrefs.musicMuted ? 'Off' : 'On'}</span>
               </button>
 
               <button
@@ -2160,105 +2400,61 @@ export default function App() {
       )}
 
       {/* GAME MENU / PAUSE OVERLAY (zIndex 40, keeps gameState.status === 'PLAYING') */}
-      {gameState.status === 'PLAYING' && isGameMenuOpen && (
-        <MenuOverlay tone="neutral" zIndex={40}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#1c1712] border-2 border-[#c99b49] rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
-            <h2
-              className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-xl leading-tight font-bold text-amber-300 text-center"
-              style={{fontFamily: '"Silkscreen", monospace'}}>
-              MENÚ DE BATALLA
-            </h2>
-
-            {/* Full-width primary Resume CTA */}
-            <button
-              ref={resumeBtnRef}
-              autoFocus
-              onClick={() => {
-                gameAudio.playCrispClick();
-                setIsGameMenuOpen(false);
-              }}
-              className="w-full min-h-[48px] bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-stone-950 px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-lg font-extrabold text-base sm:text-lg [@media(max-height:450px)]:text-sm transition-colors flex items-center justify-center gap-2 border-2 border-emerald-200">
-              <Play size={18} />
-              Reanudar
-            </button>
-
-            {/* 2-Column Secondary Buttons Grid (<= 3 rows) */}
-            <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:450px)]:gap-1.5">
-              <button
-                onClick={() => {
-                  setIsGameMenuOpen(false);
-                  startRun(gameStateRef.current.level, levelStartScoreRef.current);
-                }}
-                className="min-h-[48px] bg-[#2a2218] hover:bg-[#3b2f21] text-amber-100 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm border border-[#7c643e] flex items-center justify-center gap-1.5">
-                <RotateCw size={15} />
-                Reiniciar
-              </button>
-
-              <button
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setIsHowToPlayOpen(true);
-                }}
-                className="min-h-[48px] bg-[#2a2218] hover:bg-[#3b2f21] text-amber-100 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm border border-[#7c643e] flex items-center justify-center gap-1.5">
-                <HelpCircle size={15} />
-                Cómo Jugar
-              </button>
-
-              <button
-                onClick={() => {
-                  const next = gameAudio.toggleMute();
-                  setIsSfxMuted(next);
-                  if (!next) gameAudio.playCrispClick();
-                }}
-                className="min-h-[48px] bg-[#2a2218] hover:bg-[#3b2f21] text-amber-100 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm border border-[#7c643e] flex items-center justify-center gap-1.5">
-                {isSfxMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                SFX: {isSfxMuted ? 'Off' : 'On'}
-              </button>
-
-              <button
-                onClick={() => {
-                  setIsMusicMuted((m) => !m);
-                  gameAudio.playCrispClick();
-                }}
-                className="min-h-[48px] bg-[#2a2218] hover:bg-[#3b2f21] text-amber-100 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm border border-[#7c643e] flex items-center justify-center gap-1.5">
-                {isMusicMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                Música: {isMusicMuted ? 'Off' : 'On'}
-              </button>
-
-              <button
-                onClick={() => {
-                  setAssistOn((a) => !a);
-                  gameAudio.playCrispClick();
-                }}
-                className={`min-h-[48px] px-3 py-2 rounded-lg font-bold text-xs sm:text-sm border flex items-center justify-center gap-1.5 ${
-                  assistOn
-                    ? 'bg-sky-900/80 border-sky-400 text-sky-100'
-                    : 'bg-[#2a2218] hover:bg-[#3b2f21] border-[#7c643e] text-amber-100'
-                }`}>
-                <Shield size={15} />
-                Assist: {assistOn ? 'On' : 'Off'}
-              </button>
-
-              <button
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setIsGameMenuOpen(false);
-                  setIsHowToPlayOpen(false);
-                  setIsSimPaused(false);
-                  setGameState((prev) => ({...prev, status: 'START'}));
-                }}
-                className="min-h-[48px] bg-rose-950/80 hover:bg-rose-900 text-rose-100 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm border border-rose-500/60 flex items-center justify-center gap-1.5">
-                <X size={15} />
-                Salir al Menú
-              </button>
-            </div>
-
-            <div className="w-full text-center text-[11px] [@media(max-height:450px)]:text-[10px] text-amber-200/75 tracking-wide pt-1.5 border-t border-[#54432b]/70">
-              Desarrollado por <span className="font-bold text-amber-300">EA00D009</span>
-            </div>
-          </div>
-        </MenuOverlay>
-      )}
+      <SettingsPauseModal
+        isOpen={gameState.status === 'PLAYING' && isGameMenuOpen}
+        suspendFocus={isHowToPlayOpen}
+        masterVolume={audioPrefs.masterVolume}
+        sfxVolume={audioPrefs.sfxVolume}
+        isSfxMuted={audioPrefs.muted}
+        isMusicMuted={audioPrefs.musicMuted}
+        reduceMotion={reduceMotion}
+        reduceParticles={reduceParticles}
+        assistOn={assistOn}
+        onMasterVolumeChange={(v) => sfxEngine.setMasterVolume(v)}
+        onSfxVolumeChange={(v) => sfxEngine.setSfxVolume(v)}
+        onToggleSfxMute={() => {
+          const next = sfxEngine.toggleMute();
+          if (!next) sfxEngine.playUi('click');
+        }}
+        onToggleMusicMute={() => {
+          sfxEngine.toggleMusicMute();
+        }}
+        onToggleReduceMotion={() => {
+          setReduceMotion((prev) => {
+            const next = !prev;
+            updatePlayerPrefs({reduceMotion: next});
+            return next;
+          });
+        }}
+        onToggleReduceParticles={() => {
+          setReduceParticles((prev) => {
+            const next = !prev;
+            updatePlayerPrefs({reduceParticles: next});
+            return next;
+          });
+        }}
+        onToggleAssist={() => {
+          setAssistOn((a) => !a);
+        }}
+        onResume={() => {
+          frameLoopRef.current?.reset();
+          setIsGameMenuOpen(false);
+        }}
+        onRestart={() => {
+          setIsGameMenuOpen(false);
+          startRun(gameStateRef.current.level, levelStartScoreRef.current);
+        }}
+        onHowToPlay={() => {
+          setIsHowToPlayOpen(true);
+        }}
+        onExitToStart={() => {
+          setIsGameMenuOpen(false);
+          setIsHowToPlayOpen(false);
+          setIsSimPaused(false);
+          setGameState((prev) => ({...prev, status: 'START'}));
+        }}
+        onUiClick={() => sfxEngine.playUi('click')}
+      />
 
       {/* HOW TO PLAY OVERLAY (zIndex 50, dims Game Menu / Start behind it) */}
       {isHowToPlayOpen && (
@@ -2356,186 +2552,49 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {/* LEVEL COMPLETE OVERLAY (Levels 1..4) */}
-      {gameState.status === 'LEVEL_COMPLETE' && (
-        <MenuOverlay tone="victory" zIndex={45}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
-            <Trophy
-              size={36}
-              className="text-amber-300 [@media(max-height:450px)]:hidden"
-            />
-            <h1
-              className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-xl leading-tight font-bold text-emerald-300 text-center"
-              style={{fontFamily: '"Silkscreen", monospace'}}>
-              ¡NIVEL {gameState.level} COMPLETADO!
-            </h1>
-            <p className="text-emerald-100 text-sm text-center">
-              {getLevelSpec(gameState.level).name} conquistado. Próximo destino:{' '}
-              <strong className="text-amber-300">
-                {getLevelSpec(Math.min(TOTAL_LEVELS, gameState.level + 1)).name}
-              </strong>
-              .
-            </p>
-
-            {hud && (
-              <div className="w-full grid grid-cols-2 gap-1.5 bg-[#0c1711] border border-emerald-700/60 rounded-lg p-2.5 text-xs">
-                <div>
-                  Puntuación:{' '}
-                  <strong className="text-amber-300">{gameState.score}</strong>
-                </div>
-                <div>
-                  Tiempo:{' '}
-                  <strong className="text-emerald-200">
-                    {formatTime(hud.stats.time)}
-                  </strong>
-                </div>
-                <div>
-                  Era Alcanzada:{' '}
-                  <strong className="text-amber-200">
-                    Era {ERA_SPECS[hud.stats.eraReached].roman}
-                  </strong>
-                </div>
-                <div>
-                  Derrotados:{' '}
-                  <strong className="text-orange-300">
-                    {hud.stats.enemiesDefeated}
-                  </strong>
-                </div>
-              </div>
-            )}
-
-            <button
-              ref={endBtnRef}
-              autoFocus
-              data-testid="next-level-button"
-              onClick={startNextLevel}
-              className="w-full min-h-[48px] bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-stone-950 px-6 py-2.5 rounded-lg font-extrabold text-base sm:text-lg flex items-center justify-center gap-2 border-2 border-amber-200">
-              <Play size={20} />
-              SIGUIENTE NIVEL (NV. {Math.min(TOTAL_LEVELS, gameState.level + 1)})
-            </button>
-          </div>
-        </MenuOverlay>
-      )}
-
-      {/* VICTORY OVERLAY (Level 5 Campaign Complete) */}
-      {gameState.status === 'VICTORY' && (
-        <MenuOverlay tone="victory" zIndex={45}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#132219] border-2 border-emerald-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
-            <Trophy
-              size={38}
-              className="text-amber-300 [@media(max-height:450px)]:hidden"
-            />
-            <h1
-              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-emerald-300 text-center"
-              style={{fontFamily: '"Silkscreen", monospace'}}>
-              ¡VICTORIA!
-            </h1>
-            <p className="text-emerald-100 text-sm text-center">
-              El Bastión Rojo ha caído. ¡Tu imperio elemental reina supremo!
-            </p>
-
-            {hud && (
-              <div className="w-full grid grid-cols-2 gap-1.5 bg-[#0c1711] border border-emerald-700/60 rounded-lg p-2.5 text-xs">
-                <div>
-                  Puntuación:{' '}
-                  <strong className="text-amber-300">{gameState.score}</strong>
-                </div>
-                <div>
-                  Tiempo:{' '}
-                  <strong className="text-emerald-200">
-                    {formatTime(hud.stats.time)}
-                  </strong>
-                </div>
-                <div>
-                  Era Alcanzada:{' '}
-                  <strong className="text-amber-200">
-                    Era {ERA_SPECS[hud.stats.eraReached].roman}
-                  </strong>
-                </div>
-                <div>
-                  Unidades:{' '}
-                  <strong className="text-sky-200">
-                    {hud.stats.unitsCreated}
-                  </strong>
-                </div>
-                <div>
-                  Derrotados:{' '}
-                  <strong className="text-orange-300">
-                    {hud.stats.enemiesDefeated}
-                  </strong>
-                </div>
-                <div>
-                  Mejor Récord:{' '}
-                  <strong className="text-amber-300">{bestScore}</strong>
-                </div>
-              </div>
-            )}
-
-            <button
-              ref={endBtnRef}
-              autoFocus
-              data-testid="start-button"
-              onClick={resetGame}
-              className="w-full min-h-[48px] bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-stone-950 px-6 py-2.5 rounded-lg font-extrabold text-base sm:text-lg flex items-center justify-center gap-2 border-2 border-emerald-200">
-              <RotateCw size={20} />
-              JUGAR DE NUEVO
-            </button>
-          </div>
-        </MenuOverlay>
-      )}
-
-      {/* GAME OVER OVERLAY */}
-      {gameState.status === 'GAME_OVER' && (
-        <MenuOverlay tone="danger" zIndex={45}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto rts-scroll flex flex-col items-center bg-[#241313] border-2 border-rose-400 rounded-xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
-            <h1
-              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-rose-300 text-center"
-              style={{fontFamily: '"Silkscreen", monospace'}}>
-              DERROTA
-            </h1>
-            <p className="text-rose-100 text-sm text-center">
-              Tu Bastión Principal fue destruido. ¡Reorganiza tu estrategia
-              elemental!
-            </p>
-
-            {hud && (
-              <div className="w-full grid grid-cols-2 gap-1.5 bg-[#170c0c] border border-rose-700/60 rounded-lg p-2.5 text-xs">
-                <div>
-                  Puntuación:{' '}
-                  <strong className="text-amber-300">{gameState.score}</strong>
-                </div>
-                <div>
-                  Tiempo:{' '}
-                  <strong className="text-rose-200">
-                    {formatTime(hud.stats.time)}
-                  </strong>
-                </div>
-                <div>
-                  Era Alcanzada:{' '}
-                  <strong className="text-amber-200">
-                    Era {ERA_SPECS[hud.stats.eraReached].roman}
-                  </strong>
-                </div>
-                <div>
-                  Derrotados:{' '}
-                  <strong className="text-orange-300">
-                    {hud.stats.enemiesDefeated}
-                  </strong>
-                </div>
-              </div>
-            )}
-
-            <button
-              ref={endBtnRef}
-              autoFocus
-              data-testid="start-button"
-              onClick={initGame}
-              className="w-full min-h-[48px] bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-stone-950 px-6 py-2.5 rounded-lg font-extrabold text-base sm:text-lg flex items-center justify-center gap-2 border-2 border-amber-200">
-              <RotateCw size={20} />
-              REINTENTAR
-            </button>
-          </div>
-        </MenuOverlay>
+      {/* LEVEL COMPLETE / VICTORY / GAME OVER SUMMARY MODAL */}
+      {(gameState.status === 'LEVEL_COMPLETE' ||
+        gameState.status === 'VICTORY' ||
+        gameState.status === 'GAME_OVER') && (
+        <MatchSummaryModal
+          outcome={
+            gameState.status === 'LEVEL_COMPLETE'
+              ? 'level_complete'
+              : gameState.status === 'VICTORY'
+                ? 'victory'
+                : 'defeat'
+          }
+          score={gameState.score}
+          isNewRecord={matchSummaryMeta.isNewRecord}
+          bestScore={Math.max(bestScore, matchSummaryMeta.bestScore)}
+          durationSec={hud?.stats.time ?? 0}
+          level={gameState.level}
+          levelName={getLevelSpec(gameState.level).name}
+          nextLevel={Math.min(TOTAL_LEVELS, gameState.level + 1)}
+          nextLevelName={
+            getLevelSpec(Math.min(TOTAL_LEVELS, gameState.level + 1)).name
+          }
+          eraReached={hud?.stats.eraReached}
+          unitsCreated={hud?.stats.unitsCreated ?? 0}
+          enemiesDefeated={hud?.stats.enemiesDefeated ?? 0}
+          elitesDefeated={hud?.matchStats.elitesDefeated ?? 0}
+          damageByElement={hud?.matchStats.damageByElement}
+          reactionsTriggered={hud?.matchStats.reactionsTriggered ?? 0}
+          topReaction={hud?.matchStats.topReaction ?? null}
+          onNextLevel={
+            gameState.status === 'LEVEL_COMPLETE' ? startNextLevel : undefined
+          }
+          onPlayAgain={
+            gameState.status === 'GAME_OVER' ? initGame : resetGame
+          }
+          onExitToStart={() => {
+            setIsGameMenuOpen(false);
+            setIsHowToPlayOpen(false);
+            setIsSimPaused(false);
+            setGameState((prev) => ({...prev, status: 'START'}));
+          }}
+          onUiClick={() => sfxEngine.playUi('click')}
+        />
       )}
     </div>
   );

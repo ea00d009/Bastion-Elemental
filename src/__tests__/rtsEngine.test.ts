@@ -31,12 +31,14 @@ import {
   reviveFactionHero,
   selectVisibleUnitsOfKind,
   spawnBuilding,
+  spawnEliteUnit,
   spawnUnit,
   spendResources,
   updateFogOfWar,
   updateWorld,
 } from '../rtsEngine';
 import type {RTSWorld} from '../rtsTypes';
+import {spawnTelegraph} from '../systems/waveEvents';
 
 function stepWorld(
   world: RTSWorld,
@@ -648,6 +650,99 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       hero.hp = 120;
       stepWorld(world, 2.5, 0.05);
       expect(hero.hp).toBeGreaterThan(120);
+    });
+  });
+
+  describe('Integración Wave 2A: Reacciones Elementales, Telegraphs, Élites y Object Pools', () => {
+    it('detona Reacciones Elementales en combate real dentro de updateWorld y actualiza HudSnapshot', () => {
+      const world = createInitialWorld(1280, 720, 1, 'bosque', 7777);
+      world.vfx.prefs.reduceMotion = true; // desactiva hit-stop para timing determinista
+
+      const enemy = spawnUnit(world, 'red', 'caballero_eclipse', 1300, 1100);
+      enemy.maxHp = 800;
+      enemy.hp = 800;
+      enemy.order = 'idle';
+
+      const fireUnit = spawnUnit(world, 'blue', 'draconis', 1260, 1100);
+      const waterUnit = spawnUnit(world, 'blue', 'aquarius', 1180, 1100);
+      fireUnit.order = 'attack';
+      fireUnit.targetEntityId = enemy.id;
+      waterUnit.order = 'attack';
+      waterUnit.targetEntityId = enemy.id;
+
+      stepWorld(world, 2.6, 0.05);
+
+      expect(world.matchStats.reactionsTriggered).toBeGreaterThanOrEqual(1);
+      expect(world.matchStats.damageByElement.fire).toBeGreaterThan(0);
+      expect(world.matchStats.damageByElement.water).toBeGreaterThan(0);
+      expect(world.recentReaction?.id).toBe('vaporizacion');
+
+      const hud = buildHudSnapshot(world);
+      expect(hud.matchStats.reactionsTriggered).toBeGreaterThanOrEqual(1);
+      expect(hud.matchStats.topReaction?.id).toBe('vaporizacion');
+      expect(hud.recentReaction?.id).toBe('vaporizacion');
+    });
+
+    it('resuelve zonas telegrafiadas (TelegraphZone), ataques de Élites y registra élites derrotados', () => {
+      const world = createInitialWorld(1280, 720, 1, 'bosque', 8888);
+      world.vfx.prefs.reduceMotion = true;
+
+      const victim = spawnUnit(world, 'blue', 'draconis', 1200, 1200);
+      victim.maxHp = 400;
+      victim.hp = 400;
+      const startHp = victim.hp;
+
+      spawnTelegraph(world.waveEvents, {
+        x: victim.x,
+        y: victim.y,
+        radius: 80,
+        kind: 'meteor',
+        damage: 90,
+        duration: 0.6,
+        faction: 'red',
+      });
+      expect(world.waveEvents.telegraphs).toHaveLength(1);
+
+      stepWorld(world, 0.8, 0.05);
+      expect(world.waveEvents.telegraphs).toHaveLength(0);
+      expect(victim.hp).toBeLessThan(startHp);
+
+      // Enemigo Élite lanza habilidades telegrafiadas y suma elitesDefeated al caer
+      const elite = spawnEliteUnit(world, 'red', 'caballero_eclipse', 1350, 1200);
+      elite.eliteAbilityTimer = 0.2;
+      elite.order = 'attack';
+      elite.targetEntityId = victim.id;
+      stepWorld(world, 0.4, 0.05);
+      expect(world.waveEvents.telegraphs.length).toBeGreaterThanOrEqual(1);
+
+      // Derrotar al Élite con tropas azules
+      elite.hp = 5;
+      const killer = spawnUnit(world, 'blue', 'draconis', elite.x - 30, elite.y);
+      killer.order = 'attack';
+      killer.targetEntityId = elite.id;
+      stepWorld(world, 1.5, 0.05);
+      expect(world.matchStats.elitesDefeated).toBeGreaterThanOrEqual(1);
+    });
+
+    it('usa ObjectPools del mundo para reciclar partículas, proyectiles y textos flotantes sin fugas', () => {
+      const world = createInitialWorld(1280, 720, 1, 'bosque', 9999);
+      world.vfx.prefs.reduceMotion = true;
+
+      const archer = spawnUnit(world, 'blue', 'aquarius', 1100, 1100);
+      const target = spawnUnit(world, 'red', 'botanicus', 1210, 1100);
+      target.maxHp = 500;
+      target.hp = 500;
+      archer.order = 'attack';
+      archer.targetEntityId = target.id;
+
+      stepWorld(world, 4.0, 0.05);
+
+      const telemetry = world.pools.getTelemetry();
+      expect(telemetry.particles.recycled).toBeGreaterThan(0);
+      expect(telemetry.projectiles.recycled).toBeGreaterThan(0);
+      expect(telemetry.particles.active).toBe(world.particles.length);
+      expect(telemetry.projectiles.active).toBe(world.projectiles.length);
+      expect(telemetry.floatingTexts.active).toBe(world.floatingTexts.length);
     });
   });
 });
