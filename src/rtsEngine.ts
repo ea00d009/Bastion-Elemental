@@ -1,6 +1,7 @@
 import {
   BASTION_HEAL_RADIUS,
   BASTION_HEAL_RATE,
+  BIOME_PALETTES,
   BiomeId,
   BUILDING_CONSTRUCTION_RATE,
   BUILDING_SPECS,
@@ -12,7 +13,8 @@ import {
   FOG_CELL_SIZE,
   getConfig,
   getLevelSpec,
-  LEVEL_SPECS,
+  MAP_TYPE_SPECS,
+  MapTypeId,
   RESOURCE_LABELS,
   ResourceCost,
   ResourceType,
@@ -433,8 +435,31 @@ export function createInitialWorld(
   viewportW: number,
   viewportH: number,
   level = 1,
+  mapType?: MapTypeId,
+  explicitSeed?: number,
 ): RTSWorld {
   const levelSpec = getLevelSpec(level);
+  const mapSeed =
+    typeof explicitSeed === 'number'
+      ? Math.abs(Math.floor(explicitSeed)) || 1
+      : Math.floor(Math.random() * 900_000_000) + 100_000;
+
+  // Deterministic seeded PRNG for symmetric procedural resource & biome variation
+  let rngState = mapSeed >>> 0;
+  const mapRand = () => {
+    rngState = (rngState * 1664525 + 1013904223) >>> 0;
+    return rngState / 4294967296;
+  };
+
+  const randomBiomes: BiomeId[] = ['meadow', 'rivers', 'ice', 'ash', 'swamp', 'storm', 'eclipse'];
+  const effectiveMapType: MapTypeId = mapType ?? 'random';
+  const selectedBiome: BiomeId =
+    mapType === undefined
+      ? levelSpec.biome
+      : mapType === 'random'
+        ? randomBiomes[Math.floor(mapRand() * randomBiomes.length)]
+        : (MAP_TYPE_SPECS[mapType]?.biome ?? levelSpec.biome);
+
   const width = levelSpec.worldWidth;
   const height = levelSpec.worldHeight;
   const startRes = getConfig('startingResources') + levelSpec.playerStartBonus;
@@ -457,10 +482,17 @@ export function createInitialWorld(
     evo_apex: false,
   });
 
+  const mapLabel =
+    mapType !== undefined
+      ? (MAP_TYPE_SPECS[effectiveMapType]?.label ?? levelSpec.name)
+      : levelSpec.name;
+
   const world: RTSWorld = {
     level: levelSpec.level,
     levelName: levelSpec.name,
-    biome: levelSpec.biome,
+    mapType: effectiveMapType,
+    mapSeed,
+    biome: selectedBiome,
     width,
     height,
     time: 0,
@@ -524,7 +556,7 @@ export function createInitialWorld(
     outcome: 'none',
     nextEntityId: 1,
     statusBanner: {
-      text: `NIVEL ${levelSpec.level}: ${levelSpec.name.toUpperCase()} — ¡Expande tu imperio hasta Era V!`,
+      text: `NIVEL ${levelSpec.level} (${mapLabel.toUpperCase()}) — ¡Expande tu imperio hasta Era V!`,
       color: THEME.gold,
       timer: 5.5,
     },
@@ -670,21 +702,34 @@ export function createInitialWorld(
   addNode('madera', seX + 80, seY + 140, 500);
   addNode('madera', seX - 160, seY - 60, 500);
 
-  // Natural mid-map exotic forest pockets for tactical chokepoints
-  const forestPockets: Array<[number, number]> = [
-    [930, 1180],
-    [990, 1245],
-    [875, 1255],
-    [1670, 820],
-    [1610, 755],
-    [1725, 745],
-    [1080, 560],
-    [1145, 515],
-    [1520, 1440],
-    [1455, 1485],
-  ];
-  for (const [fx, fy] of forestPockets) {
-    addNode('madera', fx, fy, 460);
+  // Natural randomized symmetric mid-map pockets tailored to the biome
+  const addSymmetricPair = (type: ResourceType, x: number, y: number, amount: number) => {
+    addNode(type, x, y, amount);
+    addNode(type, width - x, height - y, amount);
+  };
+
+  const extraWoodCount = selectedBiome === 'meadow' ? 8 : selectedBiome === 'rivers' ? 5 : 4;
+  for (let i = 0; i < extraWoodCount; i++) {
+    const fx = 650 + mapRand() * (width * 0.42 - 200);
+    const fy = 450 + mapRand() * (height - 900);
+    addSymmetricPair('madera', fx, fy, 460);
+  }
+
+  // Biome-specific randomized rich deposits (always symmetric for fairness)
+  const biomeSpecialty: ResourceType =
+    selectedBiome === 'ice'
+      ? 'polvo'
+      : selectedBiome === 'ash'
+        ? 'piedra'
+        : selectedBiome === 'swamp'
+          ? 'bayas'
+          : selectedBiome === 'rivers'
+            ? 'polvo'
+            : 'madera';
+  for (let i = 0; i < 3; i++) {
+    const rx = 560 + mapRand() * (width * 0.4 - 160);
+    const ry = 360 + mapRand() * (height - 720);
+    addSymmetricPair(biomeSpecialty, rx, ry, 620);
   }
 
   // Assign initial workers automatically so economy starts humming immediately!
@@ -708,8 +753,9 @@ export function createTerrainCanvas(
   worldWidth: number,
   worldHeight: number,
   biome: BiomeId = 'meadow',
+  mapSeed = 421337,
 ): HTMLCanvasElement {
-  return renderDetailedTerrainCanvas(worldWidth, worldHeight, biome);
+  return renderDetailedTerrainCanvas(worldWidth, worldHeight, biome, mapSeed);
 }
 
 // ============================================================================
@@ -1658,9 +1704,9 @@ function updateUnits(
       }
     }
 
-    // Auto-acquire nearby enemies when idle (combat units)
-    if (u.order === 'idle' && u.kind !== 'bruto' && desiredAction === 'idle') {
-      const aggroRange = Math.max(220, u.range + 95);
+    // Auto-acquire nearby enemies when idle (combat units + close self-defense for Brutos)
+    if (u.order === 'idle' && desiredAction === 'idle') {
+      const aggroRange = u.kind === 'bruto' ? 135 : Math.max(220, u.range + 95);
       const nearestEnemy = findNearestHostile(world, u.faction, u.x, u.y, aggroRange);
       if (nearestEnemy) {
         u.order = 'attack';
@@ -2204,6 +2250,25 @@ function applyDamage(
     } else if (target.faction === 'red') {
       world.ai.defendTargetId =
         findNearestHostile(world, 'red', target.x, target.y, 260)?.id ?? null;
+    }
+
+    // Bruto workers automatically fight back at close range when struck (unless ordered to move/build)
+    if (
+      target.hp > 0 &&
+      target.kind === 'bruto' &&
+      (target.order === 'idle' || target.order === 'gather')
+    ) {
+      const attackerNear = findNearestHostile(
+        world,
+        target.faction,
+        target.x,
+        target.y,
+        175,
+      );
+      if (attackerNear) {
+        target.order = 'attack';
+        target.targetEntityId = attackerNear.id;
+      }
     }
 
     if (target.hp <= 0) {
@@ -3580,9 +3645,19 @@ export function renderMinimap(
   const sx = mw / world.width;
   const sy = mh / world.height;
 
-  const palette = getLevelSpec(world.level).palette;
+  const palette = BIOME_PALETTES[world.biome] ?? BIOME_PALETTES.meadow;
   ctx.fillStyle = palette.minimapBg;
   ctx.fillRect(0, 0, mw, mh);
+
+  if (world.biome === 'rivers' || world.biome === 'ice') {
+    ctx.strokeStyle =
+      world.biome === 'ice' ? 'rgba(186, 230, 253, 0.7)' : 'rgba(56, 189, 248, 0.65)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(mw * 0.16, mh * 0.05);
+    ctx.lineTo(mw * 0.84, mh * 0.95);
+    ctx.stroke();
+  }
 
   // Road diagonal hint
   ctx.strokeStyle = 'rgba(166, 135, 89, 0.45)';

@@ -1,6 +1,8 @@
 // tslint:disable
 /* eslint-disable */
 import {
+  ChevronLeft,
+  ChevronRight,
   HelpCircle,
   Menu,
   Pause,
@@ -22,6 +24,8 @@ import {
   EraLevel,
   getConfig,
   getLevelSpec,
+  MAP_TYPE_SPECS,
+  MapTypeId,
   RESOURCE_LABELS,
   ResourceCost,
   THEME,
@@ -89,6 +93,15 @@ const CONSTRUCTIBLE_BUILDINGS: BuildingKind[] = [
   'torre',
   'torre_infernal',
   'obelisco',
+];
+
+const SELECTABLE_MAP_TYPES: MapTypeId[] = [
+  'random',
+  'bosque',
+  'rios',
+  'hielo',
+  'volcan',
+  'pantano',
 ];
 
 interface CustomWindow extends Window {
@@ -218,6 +231,9 @@ export default function App() {
   const [selectedLevel, setSelectedLevel] = useState<number>(startLevel);
   const selectedLevelRef = useRef(selectedLevel);
   selectedLevelRef.current = selectedLevel;
+  const [selectedMapType, setSelectedMapType] = useState<MapTypeId>('bosque');
+  const selectedMapTypeRef = useRef<MapTypeId>(selectedMapType);
+  selectedMapTypeRef.current = selectedMapType;
 
   const levelStartScoreRef = useRef(startScore);
   const prevLevelRef = useRef(startLevel);
@@ -237,6 +253,60 @@ export default function App() {
   // HUD snapshot state synced at ~10Hz (never per-frame React re-render)
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const hudSyncTimerRef = useRef(0);
+  const actionDockRef = useRef<HTMLDivElement>(null);
+  const [dockScroll, setDockScroll] = useState({left: false, right: false});
+
+  const updateDockScroll = useCallback(() => {
+    const el = actionDockRef.current;
+    if (!el) {
+      setDockScroll((prev) =>
+        prev.left || prev.right ? {left: false, right: false} : prev,
+      );
+      return;
+    }
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setDockScroll((prev) =>
+      prev.left === left && prev.right === right ? prev : {left, right},
+    );
+  }, []);
+
+  const scrollActionDock = useCallback(
+    (direction: -1 | 1) => {
+      const el = actionDockRef.current;
+      if (!el) return;
+      const step = Math.max(160, Math.round(el.clientWidth * 0.65));
+      el.scrollBy({left: direction * step, behavior: 'smooth'});
+      gameAudio.playCrispClick();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const el = actionDockRef.current;
+    if (!el) return;
+    updateDockScroll();
+    const rafId = window.requestAnimationFrame(updateDockScroll);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateDockScroll);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', updateDockScroll);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateDockScroll);
+    };
+  }, [
+    updateDockScroll,
+    gameState.status,
+    hud?.selection.kind,
+    hud?.selection.buildingKind,
+    hud?.selection.hasBruto,
+    hud?.era,
+    showTouchControls,
+  ]);
 
   // Pointer interaction refs for canvas RTS controls
   const dragRef = useRef<{
@@ -275,16 +345,23 @@ export default function App() {
     time: number;
   }>({unitId: '', kind: 'bruto', time: 0});
 
-  // Build world & terrain for selected level
+  // Build world & terrain for selected level + map type (fresh random seed each match)
   const resetWorldState = useCallback(
-    (levelToLoad?: number) => {
+    (levelToLoad?: number, mapTypeOverride?: MapTypeId) => {
       const targetLevel = levelToLoad ?? selectedLevelRef.current;
-      const world = createInitialWorld(canvasWidth, canvasHeight, targetLevel);
+      const targetMap = mapTypeOverride ?? selectedMapTypeRef.current;
+      const world = createInitialWorld(
+        canvasWidth,
+        canvasHeight,
+        targetLevel,
+        targetMap,
+      );
       worldRef.current = world;
       terrainCanvasRef.current = createTerrainCanvas(
         world.width,
         world.height,
         world.biome,
+        world.mapSeed,
       );
       if (!fogCanvasRef.current) {
         const fc = document.createElement('canvas');
@@ -1708,15 +1785,42 @@ export default function App() {
                   )}
               </div>
 
-              {/* Contextual Action Buttons (Left/Main Scrollable Row) */}
-              <div
-                onWheel={(e) => {
-                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                    e.currentTarget.scrollLeft += e.deltaY;
-                  }
-                }}
-                className="rts-scroll flex items-stretch gap-1 overflow-x-auto touch-auto min-w-0 py-0.5 pb-1">
-                {renderContextualActions()}
+              {/* Contextual Action Buttons with large edge navigation arrows (no scrollbar) */}
+              <div className="relative flex items-stretch min-w-0 flex-1">
+                {dockScroll.left && (
+                  <button
+                    type="button"
+                    data-testid="dock-scroll-left"
+                    aria-label="Desplazar acciones a la izquierda"
+                    onClick={() => scrollActionDock(-1)}
+                    className="shrink-0 mr-1 px-1 min-w-[34px] rounded border-2 border-amber-400/90 bg-gradient-to-b from-[#3d2f1e] to-[#231a10] hover:from-[#523e27] hover:to-[#2f2316] text-amber-300 flex items-center justify-center shadow-lg active:scale-95 transition-all">
+                    <ChevronLeft size={26} strokeWidth={3} />
+                  </button>
+                )}
+
+                <div
+                  ref={actionDockRef}
+                  onScroll={updateDockScroll}
+                  onWheel={(e) => {
+                    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                      e.currentTarget.scrollLeft += e.deltaY;
+                      updateDockScroll();
+                    }
+                  }}
+                  className="rts-no-scrollbar flex items-stretch gap-1 overflow-x-auto touch-auto min-w-0 flex-1 py-0.5 scroll-smooth">
+                  {renderContextualActions()}
+                </div>
+
+                {dockScroll.right && (
+                  <button
+                    type="button"
+                    data-testid="dock-scroll-right"
+                    aria-label="Desplazar acciones a la derecha"
+                    onClick={() => scrollActionDock(1)}
+                    className="shrink-0 ml-1 px-1 min-w-[34px] rounded border-2 border-amber-400/90 bg-gradient-to-b from-[#3d2f1e] to-[#231a10] hover:from-[#523e27] hover:to-[#2f2316] text-amber-300 flex items-center justify-center shadow-lg active:scale-95 transition-all">
+                    <ChevronRight size={26} strokeWidth={3} />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1777,6 +1881,95 @@ export default function App() {
                 className="w-full min-h-[48px] bg-[#2a2218] hover:bg-[#3a2f21] text-amber-100 px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-lg font-bold text-sm sm:text-base [@media(max-height:450px)]:text-sm transition-colors flex items-center justify-center gap-2 border border-[#8c7046]">
                 <HelpCircle size={18} />
                 Cómo Jugar
+              </button>
+            </div>
+
+            {/* Map Type Selector (procedural randomized terrain & resources) */}
+            <div className="w-full bg-[#14110d] border border-[#54432b] rounded-lg p-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-amber-300 uppercase tracking-wider">
+                  Mapa
+                </span>
+                <span className="text-amber-200/80 font-semibold truncate ml-2">
+                  {MAP_TYPE_SPECS[selectedMapType].label}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {SELECTABLE_MAP_TYPES.map((mt) => {
+                  const spec = MAP_TYPE_SPECS[mt];
+                  const active = selectedMapType === mt;
+                  return (
+                    <button
+                      key={mt}
+                      type="button"
+                      data-testid={`map-select-${mt}`}
+                      onClick={() => {
+                        setSelectedMapType(mt);
+                        selectedMapTypeRef.current = mt;
+                        resetWorldState(selectedLevelRef.current, mt);
+                        gameAudio.playCrispClick();
+                      }}
+                      className={`py-1 px-1.5 rounded border text-[11px] font-bold transition-colors ${
+                        active
+                          ? 'bg-amber-500 text-stone-950 border-amber-200'
+                          : 'bg-[#241d15] text-amber-100 border-[#6e5838] hover:bg-[#342a1e]'
+                      }`}>
+                      {spec.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Quick Options (Audio / SFX / Assist) right from Start screen */}
+            <div className="w-full grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                data-testid="start-sfx-toggle"
+                onClick={() => {
+                  const next = gameAudio.toggleMute();
+                  setIsSfxMuted(next);
+                  if (!next) gameAudio.playCrispClick();
+                }}
+                className={`min-h-[40px] px-2 py-1.5 rounded-lg font-bold text-xs border flex items-center justify-center gap-1 transition-colors ${
+                  isSfxMuted
+                    ? 'bg-[#191511] border-stone-700 text-stone-400 hover:bg-[#241e18]'
+                    : 'bg-[#2a2218] hover:bg-[#3b2f21] border-[#7c643e] text-amber-100'
+                }`}>
+                {isSfxMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                <span>SFX: {isSfxMuted ? 'Off' : 'On'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="start-music-toggle"
+                onClick={() => {
+                  setIsMusicMuted((m) => !m);
+                  gameAudio.playCrispClick();
+                }}
+                className={`min-h-[40px] px-2 py-1.5 rounded-lg font-bold text-xs border flex items-center justify-center gap-1 transition-colors ${
+                  isMusicMuted
+                    ? 'bg-[#191511] border-stone-700 text-stone-400 hover:bg-[#241e18]'
+                    : 'bg-[#2a2218] hover:bg-[#3b2f21] border-[#7c643e] text-amber-100'
+                }`}>
+                {isMusicMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                <span>Música: {isMusicMuted ? 'Off' : 'On'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="start-assist-toggle"
+                onClick={() => {
+                  setAssistOn((a) => !a);
+                  gameAudio.playCrispClick();
+                }}
+                className={`min-h-[40px] px-2 py-1.5 rounded-lg font-bold text-xs border flex items-center justify-center gap-1 transition-colors ${
+                  assistOn
+                    ? 'bg-sky-900/80 border-sky-400 text-sky-100'
+                    : 'bg-[#2a2218] hover:bg-[#3b2f21] border-[#7c643e] text-amber-100'
+                }`}>
+                <Shield size={14} />
+                <span>Assist: {assistOn ? 'On' : 'Off'}</span>
               </button>
             </div>
 

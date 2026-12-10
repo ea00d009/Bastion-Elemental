@@ -489,7 +489,146 @@ export const WORKER_CARRY_CAPACITY = 15;
 export const WORKER_GATHER_DURATION = 1.65; // seconds per load
 export const BUILDING_CONSTRUCTION_RATE = 52; // HP per second per builder
 
-export type BiomeId = 'meadow' | 'ash' | 'swamp' | 'storm' | 'eclipse';
+export type BiomeId = 'meadow' | 'rivers' | 'ice' | 'ash' | 'swamp' | 'storm' | 'eclipse';
+
+export type MapTypeId = 'random' | 'bosque' | 'rios' | 'hielo' | 'volcan' | 'pantano';
+
+export interface MapTypeSpec {
+  id: MapTypeId;
+  label: string;
+  shortLabel: string;
+  biome: BiomeId | null; // null = pick randomly on each match
+  description: string;
+}
+
+export const MAP_TYPE_SPECS: Record<MapTypeId, MapTypeSpec> = {
+  random: {
+    id: 'random',
+    label: 'Aleatorio',
+    shortLabel: 'Aleatorio',
+    biome: null,
+    description: 'Bioma y distribución aleatorios en cada batalla.',
+  },
+  bosque: {
+    id: 'bosque',
+    label: 'Bosque Antiguo',
+    shortLabel: 'Bosque',
+    biome: 'meadow',
+    description: 'Praderas frondosas con bosquecillos densos y abundante madera.',
+  },
+  rios: {
+    id: 'rios',
+    label: 'Ríos y Lagos',
+    shortLabel: 'Ríos/Lagos',
+    biome: 'rivers',
+    description: 'Cauces de agua, lagos cristalinos y puentes tácticos.',
+  },
+  hielo: {
+    id: 'hielo',
+    label: 'Tundra Helada',
+    shortLabel: 'Hielo',
+    biome: 'ice',
+    description: 'Llanuras nevadas, lagos congelados y ricas vetas de Polvo Estelar.',
+  },
+  volcan: {
+    id: 'volcan',
+    label: 'Cañón Volcánico',
+    shortLabel: 'Volcán',
+    biome: 'ash',
+    description: 'Tierras de basalto, charcos de lava y abundantes canteras.',
+  },
+  pantano: {
+    id: 'pantano',
+    label: 'Pantano de Cristal',
+    shortLabel: 'Pantano',
+    biome: 'swamp',
+    description: 'Ciénagas esmeralda con lagunas bioluminiscentes y recursos disputados.',
+  },
+};
+
+export interface BiomePalette {
+  grassBase: string;
+  grassMid: string;
+  grassLight: string;
+  grassShade: string;
+  dirtRoad: string;
+  dirtEdge: string;
+  minimapBg: string;
+  border: string;
+}
+
+export const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
+  meadow: {
+    grassBase: '#4c7a38',
+    grassMid: '#56883f',
+    grassLight: '#679c49',
+    grassShade: '#3d662d',
+    dirtRoad: '#a68759',
+    dirtEdge: '#876b44',
+    minimapBg: '#2d4b23',
+    border: '#253b1c',
+  },
+  rivers: {
+    grassBase: '#3f7648',
+    grassMid: '#4b8653',
+    grassLight: '#5d9b62',
+    grassShade: '#315e39',
+    dirtRoad: '#b09468',
+    dirtEdge: '#8b724b',
+    minimapBg: '#234a34',
+    border: '#1c3b2a',
+  },
+  ice: {
+    grassBase: '#b8d0df',
+    grassMid: '#c8dce8',
+    grassLight: '#e2eff6',
+    grassShade: '#96b4c8',
+    dirtRoad: '#8ca1b3',
+    dirtEdge: '#6b8094',
+    minimapBg: '#6c8da3',
+    border: '#476173',
+  },
+  ash: {
+    grassBase: '#5c4638',
+    grassMid: '#6b5140',
+    grassLight: '#7c5d49',
+    grassShade: '#4a372c',
+    dirtRoad: '#9a7b63',
+    dirtEdge: '#735845',
+    minimapBg: '#3e2d24',
+    border: '#2e1f19',
+  },
+  swamp: {
+    grassBase: '#2f5a4f',
+    grassMid: '#37685b',
+    grassLight: '#447b6c',
+    grassShade: '#24473e',
+    dirtRoad: '#76897c',
+    dirtEdge: '#54665b',
+    minimapBg: '#1e3c35',
+    border: '#172d28',
+  },
+  storm: {
+    grassBase: '#3f4756',
+    grassMid: '#495264',
+    grassLight: '#586277',
+    grassShade: '#313845',
+    dirtRoad: '#83827d',
+    dirtEdge: '#60605d',
+    minimapBg: '#272d38',
+    border: '#1d222b',
+  },
+  eclipse: {
+    grassBase: '#3a2b3d',
+    grassMid: '#46334a',
+    grassLight: '#563f5b',
+    grassShade: '#2c202f',
+    dirtRoad: '#7c6573',
+    dirtEdge: '#584552',
+    minimapBg: '#251a28',
+    border: '#1b121e',
+  },
+};
 
 export interface LevelSpec {
   level: number;
@@ -505,16 +644,7 @@ export interface LevelSpec {
   playerStartBonus: number;
   enemyStartingBuildings: BuildingKind[];
   enemyStartingArmy: UnitKind[];
-  palette: {
-    grassBase: string;
-    grassMid: string;
-    grassLight: string;
-    grassShade: string;
-    dirtRoad: string;
-    dirtEdge: string;
-    minimapBg: string;
-    border: string;
-  };
+  palette: BiomePalette;
 }
 
 export const LEVEL_SPECS: Record<number, LevelSpec> = {
@@ -723,7 +853,7 @@ export const UNIT_SPECS: Record<UnitKind, UnitSpec> = {
     radius: 17,
     spriteSize: 58,
     eraRequired: 1,
-    bonusHint: 'Recolecta los 4 recursos y construye',
+    bonusHint: 'Recolecta, construye y ataca en defensa (daño leve)',
   },
   draconis: {
     kind: 'draconis',

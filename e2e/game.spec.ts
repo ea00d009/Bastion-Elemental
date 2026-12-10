@@ -106,6 +106,12 @@ test.describe('Bastión Elemental — Pruebas E2E Web y Táctil', () => {
     // Verificar nuevos edificios visibles en la barra de construcción
     await expect(page.getByRole('button', {name: /Almacén/i})).toBeVisible();
     await expect(page.getByRole('button', {name: /Santuario/i})).toBeVisible();
+    // Si la barra desborda horizontalmente, navegar con las flechas grandes hasta Obelisco
+    const rightArrow = page.getByTestId('dock-scroll-right');
+    if (await rightArrow.isVisible()) {
+      await rightArrow.click();
+      await expect(page.getByTestId('dock-scroll-left')).toBeVisible();
+    }
     await expect(page.getByRole('button', {name: /Obelisco/i})).toBeVisible();
   });
 
@@ -121,6 +127,22 @@ test.describe('Bastión Elemental — Pruebas E2E Web y Táctil', () => {
     await expect(page.getByText(/Triángulo Elemental/i)).not.toBeVisible();
     await expect(page.getByText(/Campaña \(5 Niveles\)/i)).not.toBeVisible();
     await expect(page.getByText(/5 Niveles · 5 Eras/i)).not.toBeVisible();
+
+    // Probar selector de mapas en la portada (Hielo, Ríos/Lagos, Aleatorio)
+    await page.getByTestId('map-select-hielo').click();
+    await expect(page.getByText(/Tundra Helada/i)).toBeVisible();
+    await page.getByTestId('map-select-rios').click();
+    await expect(page.getByText(/Ríos y Lagos/i)).toBeVisible();
+
+    // Probar toggles de audio/SFX/Assist antes de iniciar partida
+    const sfxBtn = page.getByTestId('start-sfx-toggle');
+    const musicBtn = page.getByTestId('start-music-toggle');
+    await expect(sfxBtn).toContainText('SFX: On');
+    await sfxBtn.click();
+    await expect(sfxBtn).toContainText('SFX: Off');
+    await expect(musicBtn).toContainText('Música: On');
+    await musicBtn.click();
+    await expect(musicBtn).toContainText('Música: Off');
 
     await page.getByTestId('start-button').click();
     await expect(page.getByText('Nv. 1', {exact: true})).toBeVisible();

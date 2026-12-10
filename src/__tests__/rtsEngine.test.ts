@@ -540,5 +540,37 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       expect(world.selectedUnitIds).not.toContain(offscreenDraconis.id);
       expect(world.selectedUnitIds).not.toContain(enemyDraconis.id);
     });
+
+    it('los Brutos atacan con daño leve al recibir orden o al defenderse de enemigos cercanos', () => {
+      const world = createInitialWorld(1280, 720, 1);
+      const bruto = spawnUnit(world, 'blue', 'bruto', 1200, 1200);
+      const enemy = spawnUnit(world, 'red', 'sparklet', 1255, 1200);
+      const startHp = enemy.hp;
+
+      // Bruto inactivo detecta y ataca automáticamente en rango cercano de autodefensa
+      bruto.order = 'idle';
+      stepWorld(world, 2.5, 0.05);
+
+      expect(bruto.attack).toBeLessThan(UNIT_SPECS.draconis.attack);
+      expect(enemy.hp).toBeLessThan(startHp);
+    });
+
+    it('genera mapas aleatorios por semilla y respeta los tipos Bosque, Ríos/Lagos y Hielo', () => {
+      const wIce = createInitialWorld(1280, 720, 1, 'hielo', 12345);
+      const wRivers = createInitialWorld(1280, 720, 1, 'rios', 12345);
+      const wForestA = createInitialWorld(1280, 720, 1, 'bosque', 11111);
+      const wForestB = createInitialWorld(1280, 720, 1, 'bosque', 99999);
+
+      expect(wIce.biome).toBe('ice');
+      expect(wRivers.biome).toBe('rivers');
+      expect(wForestA.biome).toBe('meadow');
+      expect(wForestA.mapSeed).toBe(11111);
+      expect(wForestB.mapSeed).toBe(99999);
+
+      // Distinta semilla genera posiciones distintas en los recursos exteriores
+      const lastA = wForestA.resources[wForestA.resources.length - 1];
+      const lastB = wForestB.resources[wForestB.resources.length - 1];
+      expect(lastA.x !== lastB.x || lastA.y !== lastB.y).toBe(true);
+    });
   });
 });

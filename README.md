@@ -16,25 +16,26 @@
   <img src="https://img.shields.io/badge/Gradle-8.11-02303A?style=for-the-badge&logo=gradle&logoColor=white" alt="Gradle 8.11" />
 </p>
 
-> **Versión actual:** `v0.2.0-beta` (Beta 2)  
+> **Versión actual:** `v0.3.0-beta` (Beta 3)  
 > **Desarrollado por:** **EA00D009**
 
 ## Descargar demo para Android (APK)
 
 <p align="center">
-  <a href="https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk">
-    <img src="https://img.shields.io/badge/Descargar_APK-v0.2.0--beta_(Beta_2_%C2%B7_18.8_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Descargar Bastión Elemental APK Beta 2" />
+  <a href="https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.3.0-beta.apk">
+    <img src="https://img.shields.io/badge/Descargar_APK-v0.3.0--beta_(Beta_3_%C2%B7_18.8_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=black" alt="Descargar Bastión Elemental APK Beta 3" />
   </a>
 </p>
 
-- **Descarga directa (última versión):** [Bastion-Elemental-v0.2.0-beta.apk](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk) *(Android 6.0+ / API 23+, ~18.8 MB, 100% offline)*
+- **Descarga directa (última versión):** [Bastion-Elemental-v0.3.0-beta.apk](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.3.0-beta.apk) *(Android 6.0+ / API 23+, ~18.8 MB, 100% offline)*
 - **Instalación:** descargá el archivo `.apk` en tu celular, abrilo y habilitá **Instalar apps desconocidas** si Android lo solicita *(al ser una beta de prueba fuera de Google Play, seleccioná **Instalar de todas formas** si aparece el aviso de Play Protect)*.
 
 ### Historial de versiones (APK)
 
 | Versión | Etapa | `versionCode` | Tamaño | Descarga | Novedades principales |
 | :---: | :---: | :---: | :---: | :---: | --- |
-| **`v0.2.0-beta`** | **Beta 2** *(actual)* | `2` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk) | Campaña de **5 niveles y biomas**, **5 Eras**, **5 tropas nuevas** (*Pyroclast, Cryomancer, Floramage, Voltstriker, Aetherion*), **5 edificios nuevos** (*Almacén, Muralla, Santuario Arcano, Torre Infernal, Obelisco Solar*), evoluciones **Omega** y **Apex**, selección por **doble clic/tap**, terreno refinado, sombras proyectadas por silueta, portada limpia y scrollbar temático. |
+| **`v0.3.0-beta`** | **Beta 3** *(actual)* | `3` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.3.0-beta.apk) | **Mapas procedurales aleatorios** con selector en inicio (*Aleatorio, Bosque, Ríos/Lagos, Hielo, Volcán, Pantano*), **opciones de Audio/SFX/Assist en la portada**, **autodefensa y ataque de Brutos**, y **flechas laterales** en la barra inferior de comandos (sin scrollbar). |
+| `v0.2.0-beta` | Beta 2 | `2` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.2.0-beta.apk) | Campaña de **5 niveles y biomas**, **5 Eras**, **5 tropas nuevas** (*Pyroclast, Cryomancer, Floramage, Voltstriker, Aetherion*), **5 edificios nuevos** (*Almacén, Muralla, Santuario Arcano, Torre Infernal, Obelisco Solar*), evoluciones **Omega** y **Apex**, selección por **doble clic/tap**, terreno refinado y sombras proyectadas por silueta. |
 | `v0.1.0-beta` | Beta 1 | `1` | ~18.8 MB | [Descargar APK](https://github.com/ea00d009/bastion-elemental/raw/main/releases/Bastion-Elemental-v0.1.0-beta.apk) | Primera versión jugable para web y Android (Capacitor 7): 1 mapa, 3 Eras, 6 tropas, 5 edificios, evoluciones *Major* y *Rex*, niebla de guerra, IA autónoma y audio offline. |
 
 **Bastión Elemental** es un juego de estrategia en tiempo real (**RTS 2D en pixel-art**) para web y **Android**, donde recolectás cuatro recursos, construís tu aldea, evolucionás criaturas elementales a través de **cinco Eras** y conquistás una campaña de **cinco niveles** hasta destruir el **Bastión Principal enemigo**.
@@ -47,19 +48,29 @@
 
 | Unidad | Forma Base | Evolución Rex *(Era 3)* | Tipo / Rol | Ventaja y especialidad |
 | :---: | :---: | :---: | :---: | --- |
-| **Bruto** | <img src="docs/images/sprites/bruto.gif" alt="Bruto" width="84" /> | — | Obrero | Recolecta los 4 recursos y construye o repara edificios |
-| **Draconis** | <img src="docs/images/sprites/draconis.gif" alt="Draconis" width="84" /> | <img src="docs/images/sprites/draconis_rex.gif" alt="Draconis Rex" width="84" /> | Fuego *(Cuerpo a cuerpo)* | `+50%` daño contra **Planta** |
-| **Aquarius** | <img src="docs/images/sprites/aquarius.gif" alt="Aquarius" width="84" /> | <img src="docs/images/sprites/aquarius_rex.gif" alt="Aquarius Rex" width="84" /> | Agua *(Distancia)* | `+50%` daño contra **Fuego** |
-| **Botanicus** | <img src="docs/images/sprites/botanicus.gif" alt="Botanicus" width="84" /> | <img src="docs/images/sprites/botanicus_rex.gif" alt="Botanicus Rex" width="84" /> | Planta *(Tanque)* | `+50%` daño contra **Agua** |
-| **Sparklet** | <img src="docs/images/sprites/sparklet.gif" alt="Sparklet" width="84" /> | — | Rayo *(Explorador)* | Alta velocidad y gran visión para despejar la niebla de guerra |
-| **Terralith** | <img src="docs/images/sprites/terralith.png" alt="Terralith" width="84" /> | — | Asedio *(Era 3)* | Coloso blindado con `+150%` de daño contra edificios |
+| **Bruto** | <img src="docs/images/sprites/bruto.gif" alt="Bruto" width="84" /> | — | Obrero | Recolecta los 4 recursos, construye/repara y se defiende con daño leve |
+| **Draconis** | <img src="docs/images/sprites/draconis.gif" alt="Draconis" width="84" /> | <img src="docs/images/sprites/draconis_rex.gif" alt="Draconis Rex" width="84" /> | Fuego *(Cuerpo a cuerpo)* | `+50%` daño contra **Planta** · evoluciona hasta **Apex** |
+| **Aquarius** | <img src="docs/images/sprites/aquarius.gif" alt="Aquarius" width="84" /> | <img src="docs/images/sprites/aquarius_rex.gif" alt="Aquarius Rex" width="84" /> | Agua *(Distancia)* | `+50%` daño contra **Fuego** · evoluciona hasta **Apex** |
+| **Botanicus** | <img src="docs/images/sprites/botanicus.gif" alt="Botanicus" width="84" /> | <img src="docs/images/sprites/botanicus_rex.gif" alt="Botanicus Rex" width="84" /> | Planta *(Tanque)* | `+50%` daño contra **Agua** · evoluciona hasta **Apex** |
+| **Sparklet** | <img src="docs/images/sprites/sparklet.gif" alt="Sparklet" width="84" /> | — | Rayo *(Explorador)* | Alta velocidad y gran visión en niebla de guerra · evoluciona hasta **Apex** |
+| **Pyroclast** | <img src="docs/images/sprites/pyroclast.png" alt="Pyroclast" width="84" /> | — | Fuego *(Artillero · Era 2)* | Proyectiles de magma con **daño explosivo en área** (`+50%` vs Planta) |
+| **Cryomancer** | <img src="docs/images/sprites/cryomancer.png" alt="Cryomancer" width="84" /> | — | Agua *(Mago Glacial · Era 2)* | Ralentiza enemigos **`-40%`** al impactar (`+50%` vs Fuego) |
+| **Floramage** | <img src="docs/images/sprites/floramage.png" alt="Floramage" width="84" /> | — | Planta *(Sanador · Era 3)* | Druida de soporte que **cura aliados heridos** automáticamente |
+| **Voltstriker** | <img src="docs/images/sprites/voltstriker.png" alt="Voltstriker" width="84" /> | — | Rayo *(Asesino · Era 3)* | **Rayo en cadena** que salta hasta a 2 enemigos cercanos adicionales |
+| **Terralith** | <img src="docs/images/sprites/terralith.png" alt="Terralith" width="84" /> | — | Asedio *(Era 3)* | Coloso blindado con **`+150%`** de daño contra edificios |
+| **Aetherion** | <img src="docs/images/sprites/aetherion.png" alt="Aetherion" width="84" /> | — | Arcano *(Titán · Era 5)* | Titán supremo con explosión arcana en área y **`+75%`** vs edificios |
 
 ### Edificios
 
-| <img src="docs/images/sprites/bastion_principal.png" alt="Bastión Principal" width="96" /> | <img src="docs/images/sprites/refugio_house.png" alt="Refugio" width="96" /> | <img src="docs/images/sprites/dojo_elemental.png" alt="Dojo Elemental" width="96" /> | <img src="docs/images/sprites/laboratorio_academico.png" alt="Laboratorio Académico" width="96" /> | <img src="docs/images/sprites/torre_energetica.png" alt="Torre Energética" width="96" /> |
+| <img src="docs/images/sprites/bastion_principal.png" alt="Bastión Principal" width="96" /> | <img src="docs/images/sprites/refugio_house.png" alt="Refugio" width="96" /> | <img src="docs/images/sprites/almacen_elemental.png" alt="Almacén Elemental" width="96" /> | <img src="docs/images/sprites/dojo_elemental.png" alt="Dojo Elemental" width="96" /> | <img src="docs/images/sprites/muralla_runica.png" alt="Muralla Rúnica" width="96" /> |
 | :---: | :---: | :---: | :---: | :---: |
-| **Bastión Principal** | **Refugio** | **Dojo Elemental** | **Laboratorio Académico** | **Torre Energética** |
-| Centro de mando (1200 PV), entrena Brutos, cura aliados y avanza de Era | Aumenta el límite de población en `+5` | Entrena criaturas de combate y *Terralith* (Era 3) | *(Era 2)* Investiga mejoras y evoluciones **Major** / **Rex** | *(Era 2)* Defensa automática con rayos eléctricos |
+| **Bastión Principal** | **Refugio** | **Almacén Elemental** | **Dojo Elemental** | **Muralla Rúnica** |
+| Centro de mando (1200 PV), entrena Brutos, cura aliados y avanza de Era | Aumenta el límite de población en `+5` | *(Era 1)* Punto de entrega cercano para Brutos + ingreso pasivo de Bayas y Madera | Entrena criaturas marciales, *Pyroclast* y *Terralith* | *(Era 2)* Fortificación compacta de **950 PV** para frenar oleadas |
+
+| <img src="docs/images/sprites/santuario_arcano.png" alt="Santuario Arcano" width="96" /> | <img src="docs/images/sprites/laboratorio_academico.png" alt="Laboratorio Académico" width="96" /> | <img src="docs/images/sprites/torre_energetica.png" alt="Torre Energética" width="96" /> | <img src="docs/images/sprites/torre_infernal.png" alt="Torre Infernal" width="96" /> | <img src="docs/images/sprites/obelisco_solar.png" alt="Obelisco Solar" width="96" /> |
+| :---: | :---: | :---: | :---: | :---: |
+| **Santuario Arcano** | **Laboratorio Académico** | **Torre Energética** | **Torre Infernal** | **Obelisco Solar** |
+| *(Era 2)* Entrena *Cryomancer*, *Floramage*, *Voltstriker* y *Aetherion* | *(Era 2)* Investiga mejoras y evoluciones **Major / Rex / Omega / Apex** | *(Era 2)* Defensa automática con rayos eléctricos rápidos | *(Era 4)* Cañón defensivo de largo alcance con daño explosivo en área | *(Era 5)* Maravilla: genera Polvo y Piedra, revela gran área y da **`+15%` ATQ global** |
 
 ### Recursos del mapa
 
@@ -71,6 +82,11 @@
 ---
 
 ## Características principales (Features)
+
+### Generación aleatoria de mapas y selector en el inicio
+- **6 tipos de mapa seleccionables desde la portada:** **Aleatorio**, **Bosque Antiguo**, **Ríos y Lagos** (con cauce diagonal y lagos), **Tundra Helada (Hielo)** (nieve, río congelado y vetas ricas de Polvo Estelar), **Cañón Volcánico** y **Pantano de Cristal**.
+- **Semilla aleatoria en cada partida:** distribuye de forma simétrica los bosques, depósitos de expansión y detalles del terreno para que cada batalla sea distinta y justa.
+- **Opciones rápidas antes de jugar:** muteo de **SFX**, **Música** y modo **Assist** disponibles directamente en el menú de inicio.
 
 ### Progresión por 5 Eras, 5 niveles y evoluciones hasta Apex
 - **Campaña de 5 niveles con biomas propios:** *Pradera del Alba*, *Cañón de Ceniza*, *Pantano de Cristal*, *Meseta de Tormentas* y *Ciudadela del Eclipse*, con mapas crecientes (hasta `3400×2400`) e IA rival escalada.
@@ -124,7 +140,8 @@ bastion-elemental/
 │       └── images/           # Spritesheets originales de criaturas, edificios y recursos
 ├── releases/
 │   ├── Bastion-Elemental-v0.1.0-beta.apk  # APK Beta 1
-│   └── Bastion-Elemental-v0.2.0-beta.apk  # APK Beta 2 (actual)
+│   ├── Bastion-Elemental-v0.2.0-beta.apk  # APK Beta 2
+│   └── Bastion-Elemental-v0.3.0-beta.apk  # APK Beta 3 (actual)
 ├── e2e/
 │   └── game.spec.ts          # Pruebas E2E con Playwright (desktop y móvil táctil)
 ├── src/

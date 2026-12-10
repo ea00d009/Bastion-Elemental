@@ -4,6 +4,7 @@ import {
   ElementType,
   EraLevel,
   Faction,
+  MapTypeId,
   ResourceCost,
   ResourceType,
   UnitKind,
@@ -172,6 +173,8 @@ export interface AIControllerState {
 export interface RTSWorld {
   level: number;
   levelName: string;
+  mapType: MapTypeId;
+  mapSeed: number;
   biome: BiomeId;
   width: number;
   height: number;

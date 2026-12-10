@@ -1,4 +1,4 @@
-import {BiomeId, LEVEL_SPECS} from './constants';
+import {BIOME_PALETTES, BiomeId} from './constants';
 
 /**
  * Refined, fine-grain 2D fantasy RTS terrain renderer (cached once per level
@@ -44,6 +44,40 @@ const BIOME_DETAILS: Record<BiomeId, BiomeDetailTheme> = {
     runeColor: 'rgba(232, 185, 84, 0.52)',
     grainDark: 'rgba(24, 46, 18, 0.24)',
     grainLight: 'rgba(154, 212, 108, 0.18)',
+  },
+  rivers: {
+    stoneMain: '#878b82',
+    stoneLight: '#a6aba0',
+    stoneDark: '#5b6157',
+    stoneCrack: '#3a3f38',
+    roadHighlight: '#c6aa7d',
+    roadTrack: '#967c52',
+    poolBank: '#7c704e',
+    poolOuter: '#1d6f8a',
+    poolInner: '#38bdf8',
+    poolSparkle: '#e0f2fe',
+    accentA: '#fde68a',
+    accentB: '#93c5fd',
+    runeColor: 'rgba(125, 211, 252, 0.58)',
+    grainDark: 'rgba(18, 44, 24, 0.24)',
+    grainLight: 'rgba(140, 216, 140, 0.18)',
+  },
+  ice: {
+    stoneMain: '#7d93a6',
+    stoneLight: '#a4bacd',
+    stoneDark: '#556a7d',
+    stoneCrack: '#364654',
+    roadHighlight: '#aebfcc',
+    roadTrack: '#758b9e',
+    poolBank: '#7695ad',
+    poolOuter: '#3b82a6',
+    poolInner: '#7dd3fc',
+    poolSparkle: '#ffffff',
+    accentA: '#e0f2fe',
+    accentB: '#bae6fd',
+    runeColor: 'rgba(56, 189, 248, 0.58)',
+    grainDark: 'rgba(65, 96, 122, 0.2)',
+    grainLight: 'rgba(255, 255, 255, 0.35)',
   },
   ash: {
     stoneMain: '#5f5551',
@@ -119,6 +153,7 @@ export function renderDetailedTerrainCanvas(
   worldWidth: number,
   worldHeight: number,
   biome: BiomeId = 'meadow',
+  mapSeed = 421337,
 ): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = worldWidth;
@@ -126,12 +161,12 @@ export function renderDetailedTerrainCanvas(
   const ctx = c.getContext('2d');
   if (!ctx) return c;
 
-  const palette =
-    Object.values(LEVEL_SPECS).find((l) => l.biome === biome)?.palette ??
-    LEVEL_SPECS[1].palette;
+  const palette = BIOME_PALETTES[biome] ?? BIOME_PALETTES.meadow;
   const detail = BIOME_DETAILS[biome] ?? BIOME_DETAILS.meadow;
 
-  let seed = (421337 + biome.charCodeAt(0) * 1337 + biome.charCodeAt(1) * 97) >>> 0;
+  let seed =
+    (mapSeed ^ (biome.charCodeAt(0) * 1337 + biome.charCodeAt(1) * 97)) >>> 0;
+  if (seed === 0) seed = 421337;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
@@ -234,10 +269,72 @@ export function renderDetailedTerrainCanvas(
     ctx.restore();
   };
 
-  drawOrganicPool(worldWidth * 0.25, worldHeight * 0.2, 102, 62);
-  drawOrganicPool(worldWidth * 0.75, worldHeight * 0.8, 108, 66);
-  drawOrganicPool(worldWidth * 0.63, worldHeight * 0.28, 70, 44);
-  drawOrganicPool(worldWidth * 0.37, worldHeight * 0.72, 70, 44);
+  // Randomized pool positions (keeping safe clearance from bases)
+  const poolScale = biome === 'rivers' || biome === 'swamp' ? 1.25 : 1.0;
+  const jitter = (amt: number) => (rand() - 0.5) * amt;
+  drawOrganicPool(
+    worldWidth * 0.25 + jitter(160),
+    worldHeight * 0.2 + jitter(110),
+    102 * poolScale,
+    62 * poolScale,
+  );
+  drawOrganicPool(
+    worldWidth * 0.75 + jitter(160),
+    worldHeight * 0.8 + jitter(110),
+    108 * poolScale,
+    66 * poolScale,
+  );
+  drawOrganicPool(
+    worldWidth * 0.63 + jitter(130),
+    worldHeight * 0.26 + jitter(90),
+    74 * poolScale,
+    46 * poolScale,
+  );
+  drawOrganicPool(
+    worldWidth * 0.37 + jitter(130),
+    worldHeight * 0.74 + jitter(90),
+    74 * poolScale,
+    46 * poolScale,
+  );
+
+  // Winding river with shallow fords / bridges on "rivers" and frozen river on "ice"
+  if (biome === 'rivers' || biome === 'ice') {
+    const riverSteps = 44;
+    const riverPhase = rand() * Math.PI * 2;
+    const riverPts: Array<{x: number; y: number}> = [];
+    for (let i = 0; i <= riverSteps; i++) {
+      const t = i / riverSteps;
+      const sway = Math.sin(t * Math.PI * 3.5 + riverPhase) * 95;
+      riverPts.push({
+        x: worldWidth * (0.14 + t * 0.72) + sway,
+        y: worldHeight * (0.04 + t * 0.92) - sway * 0.4,
+      });
+    }
+    const drawRiverStroke = (w: number, color: string, alpha = 1) => {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      riverPts.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawRiverStroke(112, detail.poolBank, 0.85);
+    drawRiverStroke(88, detail.poolOuter, 0.95);
+    drawRiverStroke(58, detail.poolInner, 0.92);
+    if (biome === 'ice') {
+      // Crisp glacial crack highlights along frozen river
+      drawRiverStroke(6, '#ffffff', 0.5);
+    } else {
+      drawRiverStroke(14, detail.poolSparkle, 0.25);
+    }
+  }
 
   // 3. Smooth winding packed-earth & flagstone roads
   const drawWindingRoad = (

@@ -45,3 +45,13 @@ body,
 .rts-scroll::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* Completely hidden scrollbar (used with explicit left/right arrow controls) */
+.rts-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rts-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
