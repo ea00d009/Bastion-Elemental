@@ -732,9 +732,9 @@ export function createInitialWorld(
     },
     ai: {
       thinkTimer: 1.5,
-      waveTimer: Math.max(22, 34 - (levelSpec.level - 1) * 2.5),
+      waveTimer: Math.max(30, 44 - (levelSpec.level - 1) * 2.5),
       waveCount: 0,
-      eraTimer: Math.max(70, 95 - (levelSpec.level - 1) * 6),
+      eraTimer: Math.max(85, 118 - (levelSpec.level - 1) * 6),
       defendTargetId: null,
     },
     selectedUnitIds: [],
@@ -1778,13 +1778,35 @@ function handleUnitDeath(
   }
 }
 
+/**
+ * Smooth progression factor [0.0 .. 1.25] driven by player Era (1..5) and
+ * population (5..60+). Keeps early Era 1 / small village noticeably gentler
+ * while smoothly ramping AI pressure, wave size, and special events as the
+ * player advances Eras or grows their village.
+ */
+export function getPlayerProgressPressure(world: RTSWorld): number {
+  const blueEra = world.factions.blue.era;
+  const bluePop = getFactionPop(world, 'blue').pop;
+  const eraNorm = clamp((blueEra - 1) / 4, 0, 1);
+  const popNorm = clamp((bluePop - 6) / 44, 0, 1.15);
+  return clamp(eraNorm * 0.58 + popNorm * 0.52, 0, 1.25);
+}
+
 function triggerWaveEventEffects(
   world: RTSWorld,
   assistOn: boolean,
   dt: number,
 ): void {
   const blueEra = world.factions.blue.era;
-  const evRes = updateWaveEvents(world.waveEvents, world.time, blueEra, dt);
+  const bluePop = getFactionPop(world, 'blue').pop;
+  const pressure = getPlayerProgressPressure(world);
+  const evRes = updateWaveEvents(
+    world.waveEvents,
+    world.time,
+    blueEra,
+    dt,
+    bluePop,
+  );
 
   if (evRes.triggeredEvent && evRes.announcement) {
     const ev = evRes.triggeredEvent;
@@ -1841,9 +1863,14 @@ function triggerWaveEventEffects(
       }
     } else if (ev.type === 'asalto_elite' && redBastion) {
       const kinds: UnitKind[] =
-        blueEra >= 3
-          ? ['caballero_eclipse', 'acechador_abismo']
-          : ['caballero_eclipse', 'imp_sombrio'];
+        pressure < 0.25
+          ? ['imp_sombrio']
+          : pressure < 0.65
+            ? blueEra >= 3
+              ? ['caballero_eclipse', 'acechador_abismo']
+              : ['caballero_eclipse', 'imp_sombrio']
+            : ['caballero_eclipse', 'acechador_abismo', 'caballero_eclipse'];
+      const eliteScale = 0.85 + pressure * 0.28;
       kinds.forEach((k, idx) => {
         const elite = spawnEliteUnit(
           world,
@@ -1852,7 +1879,7 @@ function triggerWaveEventEffects(
           redBastion.x - 130 - idx * 45,
           redBastion.y + 110 + idx * 35,
           assistOn,
-          1.0,
+          eliteScale,
         );
         if (blueBastion) {
           elite.order = 'attack';
@@ -1862,6 +1889,7 @@ function triggerWaveEventEffects(
         }
       });
     } else if (ev.type === 'campeon_abisal' && redBastion) {
+      const champScale = 1.05 + pressure * 0.35;
       const champ = spawnEliteUnit(
         world,
         'red',
@@ -1869,7 +1897,7 @@ function triggerWaveEventEffects(
         redBastion.x - 140,
         redBastion.y + 125,
         assistOn,
-        1.35,
+        champScale,
       );
       if (blueBastion) {
         champ.order = 'attack';
@@ -1960,6 +1988,7 @@ function spawnEclipseStormMeteor(world: RTSWorld): void {
       : world.buildings.find((b) => b.faction === 'blue' && b.kind === 'bastion');
   if (!anchor) return;
 
+  const pressure = getPlayerProgressPressure(world);
   const angle = Math.random() * Math.PI * 2;
   const offset = 28 + Math.random() * 58;
   const tx = clamp(anchor.x + Math.cos(angle) * offset, 90, world.width - 90);
@@ -1969,8 +1998,8 @@ function spawnEclipseStormMeteor(world: RTSWorld): void {
     y: ty,
     radius: 74,
     kind: 'meteor',
-    damage: 42 + world.factions.blue.era * 10,
-    duration: 1.55,
+    damage: Math.round(28 + world.factions.blue.era * 8 + pressure * 24),
+    duration: clamp(1.7 - pressure * 0.2, 1.45, 1.7),
     faction: 'red',
     label: 'Meteorito',
   });
@@ -2659,19 +2688,20 @@ function updateUnits(
         }
       } else {
         const dist = Math.hypot(tx - u.x, ty - u.y);
-        // Elite units cast telegraphed AoE abilities during combat
+        // Elite units cast telegraphed AoE abilities during combat (scaled gently with Era/pop)
         if (u.isElite && dist <= 240) {
-          u.eliteAbilityTimer = (u.eliteAbilityTimer ?? 4.5) - dt;
+          u.eliteAbilityTimer = (u.eliteAbilityTimer ?? 4.8) - dt;
           if (u.eliteAbilityTimer <= 0) {
-            u.eliteAbilityTimer = 6.2;
+            const pressure = getPlayerProgressPressure(world);
+            u.eliteAbilityTimer = clamp(7.8 - pressure * 2.2, 5.2, 7.8);
             const spec = UNIT_SPECS[u.kind];
             spawnTelegraph(world.waveEvents, {
               x: tx,
               y: ty,
-              radius: 76,
+              radius: 74,
               kind: spec.isRanged ? 'nova' : 'shockslam',
-              damage: Math.round(u.attack * 1.55),
-              duration: 1.45,
+              damage: Math.round(u.attack * (1.25 + pressure * 0.35)),
+              duration: clamp(1.6 - pressure * 0.18, 1.38, 1.6),
               faction: u.faction,
               label: spec.isRanged ? 'Nova Élite' : 'Onda Sísmica',
             });
@@ -3402,10 +3432,16 @@ function applyDamage(
 function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
   const ai = world.ai;
   const red = world.factions.red;
+  const blue = world.factions.blue;
   const levelSpec = getLevelSpec(world.level);
-  const aggression =
+  const pressure = getPlayerProgressPressure(world);
+  const baseAggression =
     getConfig('aiAggression') * levelSpec.aiAggression * (assistOn ? 0.8 : 1.0);
-  const trickle = aggression * levelSpec.aiResourceTrickleMult;
+  // Gentler in Era 1 / low pop (~0.58x), ramping smoothly to ~1.35x in Era 5 / large army
+  const progressMult = 0.58 + pressure * 0.62;
+  const aggression = baseAggression * progressMult;
+  const trickleScale = 0.52 + pressure * 0.68;
+  const trickle = baseAggression * levelSpec.aiResourceTrickleMult * trickleScale;
   const redBastion = world.buildings.find(
     (b) => b.faction === 'red' && b.kind === 'bastion',
   );
@@ -3422,7 +3458,8 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
   ai.eraTimer -= dt * aggression;
 
   if (ai.thinkTimer <= 0) {
-    ai.thinkTimer = 2.6;
+    // Slower AI cadence in Era 1 / small village (4.2s), tightening to 2.0s as player expands
+    ai.thinkTimer = clamp(4.2 - pressure * 2.0, 2.0, 4.2);
 
     // 1. Keep workers busy
     const redWorkers = world.units.filter(
@@ -3435,13 +3472,14 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     });
 
-    // 2. Train up to 6 workers (and revive Enemy Boss Hero if fallen)
+    // 2. Train workers progressively (4 in early game -> 6 in mid/late) & revive Boss Hero
+    const maxWorkers = pressure < 0.2 ? 4 : pressure < 0.5 ? 5 : 6;
     const redHeroAlive = world.units.some(
       (u) => u.faction === 'red' && isHeroUnitKind(u.kind),
     );
     if (!redHeroAlive && redBastion.queue.length === 0) {
       reviveFactionHero(world, 'red');
-    } else if (redWorkers.length < 6 && redBastion.queue.length === 0) {
+    } else if (redWorkers.length < maxWorkers && redBastion.queue.length === 0) {
       queueUnitTraining(world, 'red', redBastion.id, 'bruto');
     }
 
@@ -3514,10 +3552,13 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       tryBuildNearBase('obelisco', -115, 315);
     }
 
-    // 4. Advance Era (I -> V) & research upgrades
-    if (ai.eraTimer <= 0 && red.era < 5) {
+    // 4. Advance Era (I -> V) & research upgrades (avoid rushing far ahead of Era 1 / small village)
+    const canAdvanceEra =
+      red.era < 5 &&
+      (red.era <= blue.era || pressure >= 0.35 || world.time >= 240);
+    if (ai.eraTimer <= 0 && canAdvanceEra) {
       if (advanceFactionEra(world, 'red')) {
-        ai.eraTimer = Math.max(85, 120 - world.level * 6);
+        ai.eraTimer = Math.max(80, 128 - world.level * 6 - pressure * 24);
       }
     }
     if (redLab && !redLab.underConstruction) {
@@ -3540,8 +3581,13 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
       }
     }
 
-    // 5. Train differentiated Legión del Eclipse army at Dojo & Santuario
-    if (redDojo && !redDojo.underConstruction && redDojo.queue.length < 2) {
+    // 5. Train differentiated Legión del Eclipse army at Dojo & Santuario (slower queue in early game)
+    const maxTrainQueue = pressure < 0.25 ? 1 : 2;
+    if (
+      redDojo &&
+      !redDojo.underConstruction &&
+      redDojo.queue.length < maxTrainQueue
+    ) {
       const pool: UnitKind[] =
         red.era >= 3
           ? [
@@ -3567,7 +3613,7 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     if (
       redSantuario &&
       !redSantuario.underConstruction &&
-      redSantuario.queue.length < 2
+      redSantuario.queue.length < maxTrainQueue
     ) {
       const arcanePool: UnitKind[] =
         red.era >= 5
@@ -3609,7 +3655,7 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     }
   }
 
-  // Launch tactical attack waves toward Blue Bastion
+  // Launch tactical attack waves toward Blue Bastion (gentler early, scaling with Era & population)
   if (ai.waveTimer <= 0) {
     const redFighters = world.units.filter(
       (u) => u.faction === 'red' && u.kind !== 'bruto' && u.order !== 'attack',
@@ -3617,18 +3663,34 @@ function updateAI(world: RTSWorld, dt: number, assistOn: boolean) {
     const blueBastion = world.buildings.find(
       (b) => b.faction === 'blue' && b.kind === 'bastion',
     );
-    const minWaveSize = Math.min(9, 2 + ai.waveCount + Math.floor((world.level - 1) / 2));
+    const minWaveSize =
+      pressure < 0.2
+        ? 2
+        : Math.min(
+            8,
+            2 +
+              Math.floor(ai.waveCount * 0.7) +
+              Math.floor(pressure * 4) +
+              Math.floor((world.level - 1) / 2),
+          );
+    const maxWaveSquad = Math.max(
+      minWaveSize,
+      Math.round(
+        2 + pressure * 9 + Math.min(4, ai.waveCount) + (world.level - 1),
+      ),
+    );
     if (blueBastion && redFighters.length >= minWaveSize) {
       ai.waveCount += 1;
-      ai.waveTimer = Math.max(22, 42 - ai.waveCount * 2.5);
-      for (const u of redFighters) {
+      ai.waveTimer = Math.max(22, 52 - pressure * 16 - ai.waveCount * 2.0);
+      const squad = redFighters.slice(0, maxWaveSquad);
+      for (const u of squad) {
         u.order = 'attack';
         u.targetEntityId = blueBastion.id;
         u.targetX = blueBastion.x;
         u.targetY = blueBastion.y;
       }
     } else {
-      ai.waveTimer = 8;
+      ai.waveTimer = pressure < 0.2 ? 12 : 8;
     }
   }
 }

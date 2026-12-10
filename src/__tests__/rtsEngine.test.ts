@@ -22,6 +22,7 @@ import {
   getElementalMultiplier,
   getFactionPop,
   getFogStateAt,
+  getPlayerProgressPressure,
   getUnitDisplayName,
   isPlacementValid,
   issueContextualOrder,
@@ -743,6 +744,53 @@ describe('Bastión Elemental — Motor RTS (rtsEngine)', () => {
       expect(telemetry.particles.active).toBe(world.particles.length);
       expect(telemetry.projectiles.active).toBe(world.projectiles.length);
       expect(telemetry.floatingTexts.active).toBe(world.floatingTexts.length);
+    });
+
+    it('escala suavemente la dificultad de la IA según la Era y la población del jugador', () => {
+      const earlyWorld = createInitialWorld(1280, 720, 1, 'bosque', 5151);
+      const midWorld = createInitialWorld(1280, 720, 1, 'bosque', 5151);
+      const lateWorld = createInitialWorld(1280, 720, 1, 'bosque', 5151);
+
+      // midWorld: jugador creció en población (Era 1, +16 unidades)
+      for (let i = 0; i < 16; i++) {
+        spawnUnit(midWorld, 'blue', 'draconis', 420 + (i % 4) * 35, 1450 + Math.floor(i / 4) * 35);
+      }
+
+      // lateWorld: jugador avanzó a Era 4 y tiene población alta
+      lateWorld.factions.blue.era = 4;
+      for (let i = 0; i < 24; i++) {
+        spawnUnit(lateWorld, 'blue', 'draconis', 420 + (i % 6) * 32, 1400 + Math.floor(i / 6) * 32);
+      }
+
+      const pEarly = getPlayerProgressPressure(earlyWorld);
+      const pMid = getPlayerProgressPressure(midWorld);
+      const pLate = getPlayerProgressPressure(lateWorld);
+
+      expect(pEarly).toBeLessThan(0.1);
+      expect(pMid).toBeGreaterThan(pEarly);
+      expect(pLate).toBeGreaterThan(pMid);
+      expect(pLate).toBeGreaterThan(0.7);
+
+      // Comparamos ritmo de descenso del waveTimer e ingreso pasivo tras 10s (aislando obreros rojos)
+      for (const w of [earlyWorld, lateWorld]) {
+        w.vfx.prefs.reduceMotion = true;
+        w.units = w.units.filter((u) => !(u.faction === 'red' && u.kind === 'bruto'));
+        w.factions.red.resources = {bayas: 0, madera: 0, piedra: 0, polvo: 0};
+      }
+
+      const earlyWaveBefore = earlyWorld.ai.waveTimer;
+      const lateWaveBefore = lateWorld.ai.waveTimer;
+      stepWorld(earlyWorld, 10, 0.1);
+      stepWorld(lateWorld, 10, 0.1);
+
+      const earlyWaveDelta = earlyWaveBefore - earlyWorld.ai.waveTimer;
+      const lateWaveDelta = lateWaveBefore - lateWorld.ai.waveTimer;
+      expect(lateWaveDelta).toBeGreaterThan(earlyWaveDelta * 1.4);
+      expect(lateWorld.factions.red.resources.polvo).toBeGreaterThan(
+        earlyWorld.factions.red.resources.polvo * 1.5,
+      );
+      // También verificamos que el thinkTimer en lateWorld es más rápido que en earlyWorld
+      expect(lateWorld.ai.thinkTimer).toBeLessThanOrEqual(4.2);
     });
   });
 });

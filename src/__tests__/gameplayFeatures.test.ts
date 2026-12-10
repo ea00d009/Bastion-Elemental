@@ -17,10 +17,13 @@ import {
 } from '../systems/elementalReactions';
 import {
   WAVE_EVENT_CATALOG,
+  WAVE_EVENT_EARLY_GRACE_SEC,
   WAVE_EVENT_FIRST_TRIGGER_SEC,
   WAVE_EVENT_MAX_INTERVAL_SEC,
   WAVE_EVENT_MIN_INTERVAL_SEC,
+  computeWaveEventPressure,
   createWaveEventState,
+  getFirstWaveEventTime,
   renderTelegraphs,
   spawnTelegraph,
   tickTelegraphs,
@@ -242,6 +245,32 @@ describe('Eventos de Oleada y Zonas Telegrafiadas (waveEvents)', () => {
     expect(second.triggeredEvent).not.toBeNull();
     expect(second.triggeredEvent!.type).not.toBe(firstType);
     expect(state.eventCount).toBe(2);
+  });
+
+  it('otorga mayor margen inicial en Era 1 con poca población y acelera al avanzar Era o habitantes', () => {
+    const lowPopFirst = getFirstWaveEventTime(1, 6);
+    const midPopFirst = getFirstWaveEventTime(1, 20);
+    const era2First = getFirstWaveEventTime(2, 10);
+
+    expect(lowPopFirst).toBe(WAVE_EVENT_EARLY_GRACE_SEC);
+    expect(lowPopFirst).toBeGreaterThanOrEqual(90);
+    expect(midPopFirst).toBeLessThan(lowPopFirst);
+    expect(era2First).toBe(WAVE_EVENT_FIRST_TRIGGER_SEC);
+
+    expect(computeWaveEventPressure(1, 6)).toBeLessThan(
+      computeWaveEventPressure(1, 24),
+    );
+    expect(computeWaveEventPressure(1, 24)).toBeLessThan(
+      computeWaveEventPressure(3, 24),
+    );
+
+    // En Era 1 con 6 habitantes no debe dispararse a los 70s, sí al pasar la ventana de gracia
+    const state = createWaveEventState(3030);
+    const at70 = updateWaveEvents(state, 70, 1, 0.5, 6);
+    expect(at70.triggeredEvent).toBeNull();
+
+    const atGrace = updateWaveEvents(state, WAVE_EVENT_EARLY_GRACE_SEC, 1, 0.5, 6);
+    expect(atGrace.triggeredEvent).not.toBeNull();
   });
 
   it('controla cuenta regresiva y detonación exacta de TelegraphZone', () => {

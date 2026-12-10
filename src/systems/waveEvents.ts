@@ -35,8 +35,46 @@ export interface WaveEventSpec {
 }
 
 export const WAVE_EVENT_FIRST_TRIGGER_SEC = 65;
+export const WAVE_EVENT_EARLY_GRACE_SEC = 98;
 export const WAVE_EVENT_MIN_INTERVAL_SEC = 85;
 export const WAVE_EVENT_MAX_INTERVAL_SEC = 110;
+
+/**
+ * Computes a normalized progression pressure in [0, 1.2] from player Era (1..5)
+ * and population (e.g. 5..60+). Used to keep Era 1 / small villages gentler
+ * and ramp wave event cadence as the player expands.
+ */
+export function computeWaveEventPressure(
+  era: EraLevel,
+  playerPop?: number,
+): number {
+  const eraNorm = Math.max(0, Math.min(1, (era - 1) / 4));
+  if (playerPop === undefined || !Number.isFinite(playerPop)) {
+    return eraNorm;
+  }
+  const popNorm = Math.max(0, Math.min(1.15, (playerPop - 6) / 44));
+  return Math.max(0, Math.min(1.2, eraNorm * 0.58 + popNorm * 0.52));
+}
+
+/**
+ * Returns the first-event trigger time in seconds: gentler (~90–98s) while still
+ * in Era 1 with a small village, accelerating smoothly toward 65s as Era or
+ * population grows.
+ */
+export function getFirstWaveEventTime(
+  era: EraLevel,
+  playerPop?: number,
+): number {
+  if (era >= 2) return WAVE_EVENT_FIRST_TRIGGER_SEC;
+  if (playerPop === undefined || !Number.isFinite(playerPop)) {
+    return WAVE_EVENT_EARLY_GRACE_SEC;
+  }
+  const popRamp = Math.max(0, Math.min(1, (playerPop - 8) / 18));
+  return Math.round(
+    WAVE_EVENT_EARLY_GRACE_SEC -
+      popRamp * (WAVE_EVENT_EARLY_GRACE_SEC - WAVE_EVENT_FIRST_TRIGGER_SEC),
+  );
+}
 
 export const WAVE_EVENT_CATALOG: Record<WaveEventType, WaveEventSpec> = {
   tormenta_eclipse: {
@@ -188,10 +226,22 @@ export function createWaveEventState(seed = 202605): WaveEventState {
 function pickNextEventType(
   state: WaveEventState,
   era: EraLevel,
+  playerPop?: number,
 ): WaveEventType {
+  const pressure = computeWaveEventPressure(era, playerPop);
   const eligible = ALL_EVENT_TYPES.filter((type) => {
     const spec = WAVE_EVENT_CATALOG[type];
-    const eraUnlocked = era >= spec.minEra || state.eventCount >= 2;
+    const eraUnlocked =
+      era >= spec.minEra || (state.eventCount >= 2 && pressure >= 0.3);
+    // Avoid spawning heavy elite assaults as the very first event for a tiny Era 1 village
+    if (
+      type === 'asalto_elite' &&
+      state.eventCount === 0 &&
+      era === 1 &&
+      pressure < 0.15
+    ) {
+      return false;
+    }
     return eraUnlocked && type !== state.lastEventType;
   });
 
@@ -201,14 +251,17 @@ function pickNextEventType(
 }
 
 /**
- * Updates periodic special wave events (~every 85–110s after the first 65s).
- * Returns event trigger metadata and Spanish banner announcements for the HUD.
+ * Updates periodic special wave events.
+ * Grants a gentler initial grace period (~98s) in Era 1 / low population and
+ * accelerates smoothly to 65s initial + 85–110s periodic cadence as Era or
+ * population rises.
  */
 export function updateWaveEvents(
   state: WaveEventState,
   worldTime: number,
   era: EraLevel,
   dt: number,
+  playerPop?: number,
 ): WaveEventUpdateResult {
   let triggeredEvent: ActiveWaveEvent | null = null;
   let announcement: WaveEventUpdateResult['announcement'] = null;
@@ -216,6 +269,7 @@ export function updateWaveEvents(
   let shouldSpawnHazardPulse = false;
 
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  const pressure = computeWaveEventPressure(era, playerPop);
 
   if (state.activeEvent) {
     state.activeEvent.remaining -= safeDt;
@@ -223,7 +277,9 @@ export function updateWaveEvents(
 
     if (state.activeEvent.pulseTimer <= 0 && state.activeEvent.remaining > 0) {
       const spec = WAVE_EVENT_CATALOG[state.activeEvent.type];
-      state.activeEvent.pulseTimer += spec.pulseIntervalSec;
+      // Slightly gentler meteor/hazard cadence in early Era 1
+      const pulseScale = 1.2 - Math.min(0.3, pressure * 0.28);
+      state.activeEvent.pulseTimer += spec.pulseIntervalSec * pulseScale;
       shouldSpawnHazardPulse = true;
     }
 
@@ -233,14 +289,22 @@ export function updateWaveEvents(
     }
   }
 
-  if (!state.activeEvent && worldTime >= state.nextEventTime) {
-    const type = pickNextEventType(state, era);
+  const effectiveNextTime =
+    state.eventCount === 0
+      ? Math.max(state.nextEventTime, getFirstWaveEventTime(era, playerPop))
+      : state.nextEventTime;
+
+  if (!state.activeEvent && worldTime >= effectiveNextTime) {
+    const type = pickNextEventType(state, era, playerPop);
     const spec = WAVE_EVENT_CATALOG[type];
     state.eventCount += 1;
     state.lastEventType = type;
 
+    // Gentler spacing in Era 1 / small village (~105–130s), tightening to 85–110s at Era 2+ / growing pop
+    const earlyIntervalPad = Math.max(0, (0.25 - pressure) * 80);
     const interval =
       WAVE_EVENT_MIN_INTERVAL_SEC +
+      earlyIntervalPad +
       nextRng(state) *
         (WAVE_EVENT_MAX_INTERVAL_SEC - WAVE_EVENT_MIN_INTERVAL_SEC);
     state.nextEventTime = worldTime + interval;
@@ -255,7 +319,7 @@ export function updateWaveEvents(
       remaining: spec.durationSec,
       duration: spec.durationSec,
       era,
-      pulseTimer: Math.min(1.2, spec.pulseIntervalSec),
+      pulseTimer: Math.min(1.4, spec.pulseIntervalSec),
     };
     state.activeEvent = triggeredEvent;
 

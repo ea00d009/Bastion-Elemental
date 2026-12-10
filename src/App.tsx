@@ -2404,6 +2404,7 @@ export default function App() {
         isOpen={gameState.status === 'PLAYING' && isGameMenuOpen}
         suspendFocus={isHowToPlayOpen}
         masterVolume={audioPrefs.masterVolume}
+        musicVolume={audioPrefs.musicVolume}
         sfxVolume={audioPrefs.sfxVolume}
         isSfxMuted={audioPrefs.muted}
         isMusicMuted={audioPrefs.musicMuted}
@@ -2411,6 +2412,7 @@ export default function App() {
         reduceParticles={reduceParticles}
         assistOn={assistOn}
         onMasterVolumeChange={(v) => sfxEngine.setMasterVolume(v)}
+        onMusicVolumeChange={(v) => sfxEngine.setMusicVolume(v)}
         onSfxVolumeChange={(v) => sfxEngine.setSfxVolume(v)}
         onToggleSfxMute={() => {
           const next = sfxEngine.toggleMute();

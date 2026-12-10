@@ -1,6 +1,8 @@
 import type {ElementType} from '../constants';
 
 export const AUDIO_PREFS_STORAGE_KEY = 'bastion_audio_prefs_v1';
+export const AUDIO_PREFS_VERSION = 2;
+const LEGACY_V1_DEFAULT_MUSIC_VOLUME = 0.22;
 export const DEFAULT_MAX_VOICES = 10;
 export const DEFAULT_PITCH_SPREAD = 0.11; // ±11% -> [0.89, 1.11] (within ±8–12%)
 
@@ -21,7 +23,7 @@ export const DEFAULT_AUDIO_PREFS: Readonly<AudioPrefs> = Object.freeze({
   masterVolume: 0.85,
   sfxVolume: 0.65,
   musicMuted: false,
-  musicVolume: 0.22,
+  musicVolume: 0.1,
 });
 
 export interface StorageLike {
@@ -388,7 +390,9 @@ export class ProceduralAudioEngine {
     try {
       const raw = this.storage.getItem(this.storageKey);
       if (!raw) return base;
-      const parsed = JSON.parse(raw) as Partial<Record<keyof AudioPrefs, unknown>>;
+      const parsed = JSON.parse(raw) as Partial<
+        Record<keyof AudioPrefs | 'prefsVersion', unknown>
+      >;
       if (!parsed || typeof parsed !== 'object') return base;
       if (typeof parsed.muted === 'boolean') base.muted = parsed.muted;
       if (typeof parsed.masterVolume === 'number' && Number.isFinite(parsed.masterVolume)) {
@@ -403,6 +407,28 @@ export class ProceduralAudioEngine {
       if (typeof parsed.musicVolume === 'number' && Number.isFinite(parsed.musicVolume)) {
         base.musicVolume = clamp01(parsed.musicVolume);
       }
+
+      // One-time v1 -> v2 migration: lower untouched legacy 0.22 default music volume to 0.10
+      // while preserving explicit user overrides and all other saved preferences.
+      const storedVersion =
+        typeof parsed.prefsVersion === 'number' && Number.isFinite(parsed.prefsVersion)
+          ? parsed.prefsVersion
+          : 1;
+      if (
+        storedVersion < AUDIO_PREFS_VERSION &&
+        typeof parsed.musicVolume === 'number' &&
+        Math.abs(parsed.musicVolume - LEGACY_V1_DEFAULT_MUSIC_VOLUME) < 1e-6
+      ) {
+        base.musicVolume = DEFAULT_AUDIO_PREFS.musicVolume;
+        try {
+          this.storage.setItem(
+            this.storageKey,
+            JSON.stringify({...base, prefsVersion: AUDIO_PREFS_VERSION}),
+          );
+        } catch {
+          // Ignore storage write errors during migration.
+        }
+      }
     } catch {
       // Ignore malformed storage data and fall back to defaults.
     }
@@ -413,7 +439,10 @@ export class ProceduralAudioEngine {
     this.applyGainPreferences();
     if (this.storage) {
       try {
-        this.storage.setItem(this.storageKey, JSON.stringify(this.prefs));
+        this.storage.setItem(
+          this.storageKey,
+          JSON.stringify({...this.prefs, prefsVersion: AUDIO_PREFS_VERSION}),
+        );
       } catch {
         // Ignore quota / security errors.
       }

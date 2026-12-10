@@ -1,7 +1,8 @@
 import {describe, expect, it, vi} from 'vitest';
-import type {ElementType} from '../constants';
+import {getConfig, type ElementType} from '../constants';
 import {
   AUDIO_PREFS_STORAGE_KEY,
+  AUDIO_PREFS_VERSION,
   DEFAULT_AUDIO_PREFS,
   DEFAULT_MAX_VOICES,
   ProceduralAudioEngine,
@@ -315,6 +316,8 @@ describe('ProceduralAudioEngine (src/systems/audioSfx.ts)', () => {
     });
 
     expect(engine.getPrefs()).toEqual(DEFAULT_AUDIO_PREFS);
+    expect(DEFAULT_AUDIO_PREFS.musicVolume).toBe(0.1);
+    expect(getConfig('defaultMusicVolume')).toBe(0.1);
 
     const listener = vi.fn();
     const unsub = engine.subscribe(listener);
@@ -334,7 +337,7 @@ describe('ProceduralAudioEngine (src/systems/audioSfx.ts)', () => {
       musicVolume: 0.3,
     });
 
-    // Stored under bastion_audio_prefs_v1
+    // Stored under bastion_audio_prefs_v1 with prefsVersion
     const raw = storage.getItem(AUDIO_PREFS_STORAGE_KEY);
     expect(raw).not.toBeNull();
     expect(JSON.parse(raw!)).toEqual({
@@ -343,6 +346,7 @@ describe('ProceduralAudioEngine (src/systems/audioSfx.ts)', () => {
       sfxVolume: 0.4,
       musicMuted: true,
       musicVolume: 0.3,
+      prefsVersion: AUDIO_PREFS_VERSION,
     });
 
     // Unsubscribe stops notifications
@@ -363,6 +367,65 @@ describe('ProceduralAudioEngine (src/systems/audioSfx.ts)', () => {
       musicMuted: true,
       musicVolume: 0.3,
     });
+  });
+
+  it('migrates legacy v1 untouched 0.22 musicVolume to 0.10 once while preserving explicit user overrides', () => {
+    // 1. Legacy v1 record with untouched 0.22 default migrates to 0.10, preserving other settings
+    const legacyStorage = createMemoryStorage({
+      [AUDIO_PREFS_STORAGE_KEY]: JSON.stringify({
+        muted: false,
+        masterVolume: 0.7,
+        sfxVolume: 0.55,
+        musicMuted: true,
+        musicVolume: 0.22,
+      }),
+    });
+    const migrated = new ProceduralAudioEngine({
+      audioContextFactory: () => new MockAudioContext('running') as unknown as AudioContext,
+      storage: legacyStorage,
+      autoAttachUnlock: false,
+    });
+    expect(migrated.getPrefs()).toEqual({
+      muted: false,
+      masterVolume: 0.7,
+      sfxVolume: 0.55,
+      musicMuted: true,
+      musicVolume: 0.1,
+    });
+    expect(JSON.parse(legacyStorage.getItem(AUDIO_PREFS_STORAGE_KEY)!)).toEqual({
+      muted: false,
+      masterVolume: 0.7,
+      sfxVolume: 0.55,
+      musicMuted: true,
+      musicVolume: 0.1,
+      prefsVersion: 2,
+    });
+
+    // 2. If user explicitly sets musicVolume back to 0.22 after migration, v2 keeps it
+    migrated.setMusicVolume(0.22);
+    const reloadedExplicit = new ProceduralAudioEngine({
+      audioContextFactory: () => new MockAudioContext('running') as unknown as AudioContext,
+      storage: legacyStorage,
+      autoAttachUnlock: false,
+    });
+    expect(reloadedExplicit.getPrefs().musicVolume).toBe(0.22);
+
+    // 3. Legacy v1 record with explicit custom musicVolume (e.g. 0.75) is untouched
+    const customLegacyStorage = createMemoryStorage({
+      [AUDIO_PREFS_STORAGE_KEY]: JSON.stringify({
+        muted: false,
+        masterVolume: 0.85,
+        sfxVolume: 0.65,
+        musicMuted: false,
+        musicVolume: 0.75,
+      }),
+    });
+    const preserved = new ProceduralAudioEngine({
+      audioContextFactory: () => new MockAudioContext('running') as unknown as AudioContext,
+      storage: customLegacyStorage,
+      autoAttachUnlock: false,
+    });
+    expect(preserved.getPrefs().musicVolume).toBe(0.75);
   });
 
   it('clamps volumes strictly to [0, 1] and ignores non-finite values or corrupt storage', () => {

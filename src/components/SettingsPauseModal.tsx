@@ -35,6 +35,8 @@ export interface SettingsPauseModalProps {
   suspendFocus?: boolean;
   /** Master audio volume (0..1). */
   masterVolume: number;
+  /** Background music volume (0..1). */
+  musicVolume: number;
   /** SFX volume (0..1). */
   sfxVolume: number;
   /** Whether SFX are muted. */
@@ -50,6 +52,7 @@ export interface SettingsPauseModalProps {
   /** Optional keyboard shortcuts override. */
   shortcuts?: KeyboardShortcutBadge[];
   onMasterVolumeChange: (volume: number) => void;
+  onMusicVolumeChange: (volume: number) => void;
   onSfxVolumeChange: (volume: number) => void;
   onToggleSfxMute: () => void;
   onToggleMusicMute: () => void;
@@ -72,6 +75,7 @@ export const SettingsPauseModal: React.FC<SettingsPauseModalProps> = ({
   isOpen,
   suspendFocus = false,
   masterVolume,
+  musicVolume,
   sfxVolume,
   isSfxMuted,
   isMusicMuted,
@@ -80,6 +84,7 @@ export const SettingsPauseModal: React.FC<SettingsPauseModalProps> = ({
   assistOn,
   shortcuts = DEFAULT_PAUSE_SHORTCUTS,
   onMasterVolumeChange,
+  onMusicVolumeChange,
   onSfxVolumeChange,
   onToggleSfxMute,
   onToggleMusicMute,
@@ -97,6 +102,7 @@ export const SettingsPauseModal: React.FC<SettingsPauseModalProps> = ({
   if (!isOpen) return null;
 
   const masterPct = Math.round(clamp01(masterVolume) * 100);
+  const musicPct = Math.round(clamp01(musicVolume) * 100);
   const sfxPct = Math.round(clamp01(sfxVolume) * 100);
 
   return (
@@ -157,7 +163,7 @@ export const SettingsPauseModal: React.FC<SettingsPauseModalProps> = ({
           </div>
 
           {/* Sliders */}
-          <div className="grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 [@media(max-height:450px)]:grid-cols-3 gap-2">
             <label className="flex flex-col gap-1">
               <div className="flex items-center justify-between text-[11px] text-amber-100">
                 <span className="font-semibold">Volumen Maestro</span>
@@ -177,6 +183,32 @@ export const SettingsPauseModal: React.FC<SettingsPauseModalProps> = ({
                   onMasterVolumeChange(clamp01(Number(e.target.value) / 100))
                 }
                 className="w-full h-2 rounded-lg appearance-none cursor-pointer bg-[#2a2218] accent-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[11px] text-amber-100">
+                <span className="font-semibold">Volumen de Música</span>
+                <span
+                  data-testid="settings-music-volume-value"
+                  className="font-bold tabular-nums text-amber-300">
+                  {musicPct}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={musicPct}
+                aria-label="Volumen de Música"
+                data-testid="settings-music-volume"
+                onChange={(e) =>
+                  onMusicVolumeChange(clamp01(Number(e.target.value) / 100))
+                }
+                className={`w-full h-2 rounded-lg appearance-none cursor-pointer bg-[#2a2218] accent-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                  isMusicMuted ? 'opacity-55' : ''
+                }`}
               />
             </label>
 
